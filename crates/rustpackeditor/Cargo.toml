@@ -15,5 +15,6 @@ rfd = "0.18.0"
 [dev-dependencies]
 egui_kittest = { version = "0.38.1", features = ["wgpu", "snapshot", "eframe"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+serde_json = "1.0.157"
 tempfile = "3.27.0"
 zip = { version = "9.10.1", default-features = false }

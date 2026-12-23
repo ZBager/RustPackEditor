@@ -57,14 +57,16 @@ jobs:
         run: cargo test --locked
       - name: Build
         run: cargo build --locked --release
+      - name: Collect licenses
+        run: cargo run --locked --example licenses -- THIRD-PARTY-LICENSES.txt
       - name: Package
         env:
           PACKAGE: ${{ matrix.package }}
         run: |
           case "$PACKAGE" in
-            *.zip) 7z a "$PACKAGE" README.md LICENSE ./target/release/rustpackeditor.exe ;;
+            *.zip) 7z a "$PACKAGE" README.md LICENSE THIRD-PARTY-LICENSES.txt ./target/release/rustpackeditor.exe ;;
             # Unlike a zip file, this keeps the program executable.
-            *) tar -czf "$PACKAGE" README.md LICENSE -C target/release rustpackeditor ;;
+            *) tar -czf "$PACKAGE" README.md LICENSE THIRD-PARTY-LICENSES.txt -C target/release rustpackeditor ;;
           esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

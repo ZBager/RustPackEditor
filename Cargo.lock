@@ -2479,7 +2479,7 @@ dependencies = [
 
 [[package]]
 name = "packcore"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "image",
  "serde_json",
@@ -2978,7 +2978,7 @@ dependencies = [
 
 [[package]]
 name = "rustpackeditor"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "eframe",
  "egui",
@@ -2987,6 +2987,7 @@ dependencies = [
  "packcore",
  "pollster",
  "rfd",
+ "serde_json",
  "tempfile",
  "zip",
 ]
