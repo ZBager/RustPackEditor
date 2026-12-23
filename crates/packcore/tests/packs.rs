@@ -157,6 +157,8 @@ fn saving_a_zip_keeps_everything_else() {
     );
     let zip = ZipArchive::new(File::open(&path).unwrap()).unwrap();
     assert_eq!(zip.comment(), b"made by a test");
+    // Windows can't replace a file that is still open.
+    drop(zip);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 
     // The pack stays usable, and can be saved again.
@@ -166,6 +168,30 @@ fn saving_a_zip_keeps_everything_else() {
     assert_eq!(
         Pack::open(&path).unwrap().read(STONE).unwrap(),
         png(8, 8, 1)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn changes_survive_while_another_program_uses_the_pack() {
+    let (dir, path) = zip_pack();
+    let before = fs::read(&path).unwrap();
+    let mut pack = Pack::open(&path).unwrap();
+    pack.replace(DIRT, png(32, 32, 99)).unwrap();
+
+    let other_program = File::open(&path).unwrap();
+    assert!(matches!(pack.save(), Err(Error::InUse { .. })));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert!(pack.is_modified(DIRT));
+    assert_eq!(pack.read(DIRT).unwrap(), png(32, 32, 99));
+    assert!(pack.read(STONE).is_ok());
+
+    drop(other_program);
+    pack.save().unwrap();
+    assert_eq!(
+        Pack::open(&path).unwrap().read(DIRT).unwrap(),
+        png(32, 32, 99)
     );
 }
 
@@ -295,6 +321,8 @@ fn renamed_files_move_when_saved() {
             on_disk.read(DIRT).is_ok() && !on_disk.contains(NEW),
             "nothing is written yet"
         );
+        // Windows can't replace a file that is still open.
+        drop(on_disk);
 
         pack.save().unwrap();
         assert!(!pack.has_unsaved_changes());

@@ -536,6 +536,13 @@ fn commit_new(staged: NamedTempFile, target: &Path) -> Result<()> {
 fn commit(staged: NamedTempFile, target: &Path) -> Result<()> {
     match staged.persist(target) {
         Ok(_) => Ok(()),
+        // Windows doesn't replace files that are open, and only says that access is denied.
+        Err(error) if cfg!(windows) && error.error.kind() == io::ErrorKind::PermissionDenied => {
+            Err(Error::InUse {
+                path: target.to_owned(),
+                source: error.error,
+            })
+        }
         Err(error) => Err(Error::io(target)(error.error)),
     }
 }

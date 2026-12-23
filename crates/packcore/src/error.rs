@@ -40,6 +40,13 @@ pub enum Error {
     #[error("{} was changed by another program since it was opened; reload it first", .0.display())]
     ChangedOnDisk(PathBuf),
 
+    #[error(
+        "could not replace {}. If another program has it open, such as Minecraft, close it there \
+         and try again. ({source})",
+        path.display()
+    )]
+    InUse { path: PathBuf, source: io::Error },
+
     #[error("not a valid PNG image: {0}")]
     Image(#[from] image::ImageError),
 
