@@ -16,14 +16,25 @@ The project is at an early stage. At the moment it can:
 
 Changed textures are kept in memory until you save. The game's own files are always read-only.
 
-## Running
+## Downloading
 
-Install [Rust](https://rustup.rs), then:
+GitHub builds the app for Linux, Windows and macOS (Apple silicon) after every change. Open the
+latest successful run on the *Actions* tab and pick the file for your system under *Artifacts*. This
+needs a GitHub account.
+
+The builds aren't signed, so Windows and macOS warn about them. On macOS, allow the app under
+*System Settings → Privacy & Security* after the first attempt to start it.
+
+## Building
+
+Install [Rust](https://rustup.rs), then run:
 
 ```sh
 cargo run --release
 cargo run --release -- path/to/pack.zip
 ```
+
+## Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
@@ -101,4 +112,8 @@ those again when a new version comes out.
 | `model_renames.txt` | Renamed models and blockstates | `find_model_renames.rs` |
 | `sprites.txt` | Images that were split into smaller ones | `find_sprites.rs` |
 
-This project is not affiliated with Mojang or Microsoft.
+## License
+
+This project is available under the [MIT License](LICENSE).
+
+It is not affiliated with Mojang or Microsoft.
