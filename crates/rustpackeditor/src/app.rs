@@ -42,6 +42,8 @@ enum Command {
     Leave(Leave),
     Save,
     Revert(String),
+    /// Rename textures, from the first path to the second one.
+    Rename(Vec<(String, String)>),
     Show(Show),
     CompareWith(InstalledVersion),
 }
@@ -113,14 +115,18 @@ impl App {
             Command::Revert(path) => {
                 if let Some(session) = &mut self.session {
                     let was_added = session.pack.is_added(&path);
+                    let was_renamed = session.pack.renamed_from(&path).is_some();
                     session.revert(ctx, &path);
-                    self.status.info(if was_added {
+                    self.status.info(if was_renamed {
+                        "Restored the old name"
+                    } else if was_added {
                         "Removed the added texture"
                     } else {
                         "Restored the original texture"
                     });
                 }
             }
+            Command::Rename(renames) => self.rename(ctx, &renames),
             Command::Show(show) => self.show(ctx, show),
             Command::CompareWith(version) => {
                 self.compare_with(ctx, version);
@@ -154,6 +160,20 @@ impl App {
         }
         if let Some(session) = &mut self.session {
             session.set_show(show);
+        }
+    }
+
+    fn rename(&mut self, ctx: &Context, renames: &[(String, String)]) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let renamed = count_textures(renames.len());
+        match session.rename(ctx, renames) {
+            Ok(0) => self.status.info(format!("Renamed {renamed}. Save to write this to the pack.")),
+            Ok(unusual) => self.status.info(format!(
+                "Renamed {renamed}. Check how they look: {unusual} had a different shape in the game."
+            )),
+            Err(error) => self.status.error(format!("Renaming failed: {error}")),
         }
     }
 
@@ -541,6 +561,7 @@ impl eframe::App for App {
             command = command.or(request.map(|request| match request {
                 details::Request::Dialog(purpose) => Command::Dialog(purpose),
                 details::Request::Revert(path) => Command::Revert(path),
+                details::Request::Rename(from, to) => Command::Rename(vec![(from, to)]),
             }));
             let browser = CentralPanel::default().show(ui, |ui| {
                 show_browser(ui, session, &self.versions, &mut self.thumbnail_side)
@@ -623,11 +644,10 @@ fn show_browser(
     if !session.visible().is_empty() {
         grid::show(ui, session, *thumbnail_side);
     } else {
-        let nothing_missing = session.show() == Show::Missing && session.search().is_empty();
-        let text = if nothing_missing {
-            "Nothing is missing here"
-        } else {
-            "No textures match"
+        let text = match session.show() {
+            Show::Missing if session.search().is_empty() => "Nothing is missing here",
+            Show::Outdated if session.search().is_empty() => "Nothing is outdated here",
+            _ => "No textures match",
         };
         ui.centered_and_justified(|ui| ui.weak(text));
     }
@@ -641,14 +661,28 @@ fn show_comparison(
     versions: &[InstalledVersion],
 ) -> Option<Command> {
     let mut command = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Show");
         for (show, label) in [
             (Show::InPack, "In pack"),
             (Show::Missing, "Missing"),
+            (Show::Outdated, "Outdated"),
             (Show::All, "All"),
         ] {
-            let button = egui::Button::selectable(session.show() == show, label);
+            let is_current = session.show() == show;
+            let count = match show {
+                Show::Missing => Some((session.missing_count(), grid::MISSING)),
+                Show::Outdated => Some((session.outdated_count(), grid::OUTDATED)),
+                Show::InPack | Show::All => None,
+            };
+            let text = match count.filter(|_| session.compared_with().is_some()) {
+                Some((0, _)) => RichText::new(format!("{label} (0)")),
+                // Coloured text would be hard to read on the background of the current button.
+                Some((count, _)) if is_current => RichText::new(format!("{label} ({count})")),
+                Some((count, color)) => RichText::new(format!("{label} ({count})")).color(color),
+                None => RichText::new(label),
+            };
+            let button = egui::Button::selectable(is_current, text);
             let response = ui
                 .add_enabled(show == Show::InPack || !versions.is_empty(), button)
                 .on_disabled_hover_text("Needs an installed Minecraft version to compare with");
@@ -662,10 +696,6 @@ fn show_comparison(
         else {
             return;
         };
-        ui.colored_label(
-            grid::MISSING,
-            format!("{} missing", session.missing_count()),
-        );
         ui.weak("compared with");
         egui::ComboBox::from_id_salt("compared version")
             .selected_text(&current.name)
@@ -680,6 +710,18 @@ fn show_comparison(
                 }
             });
     });
+    if session.show() == Show::Outdated && !session.pack.is_read_only() {
+        let renames = session.renames();
+        if !renames.is_empty() {
+            let label = match renames.len() {
+                1 => "Rename 1 texture to its new name".to_owned(),
+                count => format!("Rename {count} textures to their new names"),
+            };
+            if ui.button(label).clicked() {
+                command = Some(Command::Rename(renames));
+            }
+        }
+    }
     command
 }
 

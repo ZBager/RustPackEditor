@@ -22,6 +22,9 @@ pub enum Error {
     #[error("{0} is not in this pack")]
     MissingEntry(String),
 
+    #[error("the pack already has {0}")]
+    AlreadyExists(String),
+
     #[error("{0} is not a valid path for a file in a pack")]
     InvalidPath(String),
 

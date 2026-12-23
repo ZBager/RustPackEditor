@@ -27,7 +27,20 @@ pub struct Pack {
     pending: BTreeMap<String, Vec<u8>>,
     /// Pending files that don't exist on disk yet. They are part of `entries` too.
     added: BTreeSet<String>,
+    /// Files that were renamed and not saved yet, by their new path. All of them are `added`.
+    moved: BTreeMap<String, Moved>,
+    /// Files that exist on disk until the next save deletes them. They aren't in `entries`.
+    /// In folders, the stamp shows whether another program has changed them since.
+    removed: BTreeMap<String, Option<Stamp>>,
     read_only: bool,
+}
+
+/// What a renamed file was before, to be able to undo it.
+#[derive(Debug)]
+struct Moved {
+    from: String,
+    pending: Option<Vec<u8>>,
+    was_added: bool,
 }
 
 #[derive(Debug)]
@@ -78,6 +91,8 @@ impl Pack {
             entries,
             pending: BTreeMap::new(),
             added: BTreeSet::new(),
+            moved: BTreeMap::new(),
+            removed: BTreeMap::new(),
             read_only: is_jar,
         })
     }
@@ -166,16 +181,78 @@ impl Pack {
         if !is_safe_path(path) {
             return Err(Error::InvalidPath(path.to_owned()));
         }
-        if self.entries.insert(path.to_owned()) {
+        // A file under the old name of a renamed one replaces that one on disk.
+        let is_on_disk = self.removed.remove(path).is_some();
+        if self.entries.insert(path.to_owned()) && !is_on_disk {
             self.added.insert(path.to_owned());
         }
         self.pending.insert(path.to_owned(), bytes);
         Ok(())
     }
 
+    /// Renames a file. Nothing is written until [`Pack::save`].
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<()> {
+        if self.read_only {
+            return Err(Error::ReadOnly);
+        }
+        if !is_safe_path(to) {
+            return Err(Error::InvalidPath(to.to_owned()));
+        }
+        if self.moved.get(from).is_some_and(|moved| moved.from == to) && !self.contains(to) {
+            self.revert(from);
+            return Ok(());
+        }
+        if self.contains(to) || self.removed.contains_key(to) {
+            return Err(Error::AlreadyExists(to.to_owned()));
+        }
+        let bytes = self.read(from)?;
+        let stamp = match self.source {
+            Source::Folder if !self.is_added(from) => {
+                let file = self.root.join(from);
+                Some(Stamp::of(&fs::metadata(&file).map_err(Error::io(file))?))
+            }
+            _ => None,
+        };
+
+        self.entries.remove(from);
+        let pending = self.pending.remove(from);
+        let was_added = self.added.remove(from);
+        // Undoing always goes back to the name on disk, even after several renames.
+        let moved = self.moved.remove(from).unwrap_or_else(|| {
+            if !was_added {
+                self.removed.insert(from.to_owned(), stamp);
+            }
+            Moved {
+                from: from.to_owned(),
+                pending,
+                was_added,
+            }
+        });
+        self.add(to, bytes)?;
+        self.moved.insert(to.to_owned(), moved);
+        Ok(())
+    }
+
+    /// The name on disk of a file that was renamed and not saved yet.
+    pub fn renamed_from(&self, path: &str) -> Option<&str> {
+        self.moved.get(path).map(|moved| moved.from.as_str())
+    }
+
     /// Drops the unsaved change to a file. Returns whether there was one.
-    /// A file that was added disappears again.
+    /// A file that was added disappears again, and a renamed one gets its old name back.
     pub fn revert(&mut self, path: &str) -> bool {
+        if let Some(moved) = self.moved.remove(path)
+            && !self.contains(&moved.from)
+        {
+            self.removed.remove(&moved.from);
+            if moved.was_added {
+                self.added.insert(moved.from.clone());
+            }
+            if let Some(bytes) = moved.pending {
+                self.pending.insert(moved.from.clone(), bytes);
+            }
+            self.entries.insert(moved.from);
+        }
         if self.added.remove(path) {
             self.entries.remove(path);
         }
@@ -191,6 +268,10 @@ impl Pack {
         self.pending.contains_key(path)
     }
 
+    pub fn has_unsaved_changes(&self) -> bool {
+        !self.pending.is_empty() || !self.removed.is_empty()
+    }
+
     /// The paths of all files with unsaved changes, sorted.
     pub fn unsaved(&self) -> impl ExactSizeIterator<Item = &str> {
         self.pending.keys().map(String::as_str)
@@ -202,7 +283,7 @@ impl Pack {
     /// crash or a full disk can't leave a damaged pack behind. If saving fails, the changes
     /// that were not written stay pending.
     pub fn save(&mut self) -> Result<()> {
-        if self.pending.is_empty() {
+        if !self.has_unsaved_changes() {
             return Ok(());
         }
         if self.read_only {
@@ -225,13 +306,28 @@ impl Pack {
                         commit(staged, &file)?;
                     }
                     self.added.remove(change.key());
+                    self.moved.remove(change.key());
                     change.remove();
+                }
+                // Old names go last, so that a failure can leave a file twice but never lose it.
+                while let Some(old) = self.removed.first_entry() {
+                    let file = self.root.join(old.key());
+                    delete_unchanged(&file, old.get().as_ref())?;
+                    delete_empty_folders(&file, &self.root);
+                    old.remove();
                 }
             }
             Source::Archive(archive) => {
-                archive.save(&self.root, &self.pending, &self.added)?;
+                let changes = Changes {
+                    pending: &self.pending,
+                    added: &self.added,
+                    removed: &self.removed,
+                };
+                archive.save(&self.root, &changes)?;
                 self.pending.clear();
                 self.added.clear();
+                self.moved.clear();
+                self.removed.clear();
             }
         }
         Ok(())
@@ -272,19 +368,14 @@ impl Archive {
         read_limited(entry, name)?.map_err(Error::io(path))
     }
 
-    fn save(
-        &mut self,
-        path: &Path,
-        changes: &BTreeMap<String, Vec<u8>>,
-        added: &BTreeSet<String>,
-    ) -> Result<()> {
+    fn save(&mut self, path: &Path, changes: &Changes) -> Result<()> {
         let on_disk = fs::metadata(path).map_err(Error::io(path))?;
         if Stamp::of(&on_disk) != self.stamp {
             return Err(Error::ChangedOnDisk(path.to_owned()));
         }
 
         let zip = self.zip(path)?;
-        let staged = stage(path, |out| write_archive(zip, changes, added, out, path))?;
+        let staged = stage(path, |out| write_archive(zip, changes, out, path))?;
         self.zip = None;
         let committed = commit(staged, path);
         // Reopen even after a failure, so that the pack stays readable.
@@ -302,12 +393,18 @@ impl Stamp {
     }
 }
 
-/// Copies an archive with some entries replaced and new ones at the end. The others are copied without recompressing
-/// them, which is fast and keeps them identical.
+/// The unsaved changes of a pack, as in the fields of [`Pack`].
+struct Changes<'a> {
+    pending: &'a BTreeMap<String, Vec<u8>>,
+    added: &'a BTreeSet<String>,
+    removed: &'a BTreeMap<String, Option<Stamp>>,
+}
+
+/// Copies an archive with the changes applied. Unchanged entries are copied without
+/// recompressing them, which is fast and keeps them identical.
 fn write_archive(
     zip: &mut ZipArchive<BufReader<File>>,
-    changes: &BTreeMap<String, Vec<u8>>,
-    added: &BTreeSet<String>,
+    changes: &Changes,
     out: &mut File,
     path: &Path,
 ) -> Result<()> {
@@ -318,7 +415,11 @@ fn write_archive(
     for i in 0..zip.len() {
         let entry = zip.by_index_raw(i).map_err(Error::archive(path))?;
         let name = entry.name().ok().map(|name| name.into_owned());
-        match name.and_then(|name| changes.get_key_value(&name)) {
+        let is_removed = |name: &String| changes.removed.contains_key(name);
+        if name.as_ref().is_some_and(is_removed) {
+            continue;
+        }
+        match name.and_then(|name| changes.pending.get_key_value(&name)) {
             Some((name, bytes)) => {
                 let options = entry.options();
                 writer
@@ -329,11 +430,13 @@ fn write_archive(
             None => writer.raw_copy_file(entry).map_err(Error::archive(path))?,
         }
     }
-    for name in added {
+    for name in changes.added {
         writer
             .start_file(name.as_str(), SimpleFileOptions::default())
             .map_err(Error::archive(path))?;
-        writer.write_all(&changes[name]).map_err(Error::io(path))?;
+        writer
+            .write_all(&changes.pending[name])
+            .map_err(Error::io(path))?;
     }
     let mut out = writer.finish().map_err(Error::archive(path))?;
     out.flush().map_err(Error::io(path))
@@ -376,6 +479,32 @@ fn commit(staged: NamedTempFile, target: &Path) -> Result<()> {
     match staged.persist(target) {
         Ok(_) => Ok(()),
         Err(error) => Err(Error::io(target)(error.error)),
+    }
+}
+
+/// Deletes a file, unless another program has changed it since the stamp was taken.
+fn delete_unchanged(file: &Path, stamp: Option<&Stamp>) -> Result<()> {
+    match fs::metadata(file) {
+        Ok(now) if stamp.is_none_or(|stamp| Stamp::of(&now) == *stamp) => {
+            fs::remove_file(file).map_err(Error::io(file))
+        }
+        Ok(_) => Err(Error::ChangedOnDisk(file.to_owned())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(Error::io(file)(error)),
+    }
+}
+
+/// Deletes the folders that a deleted file leaves empty.
+fn delete_empty_folders(file: &Path, root: &Path) {
+    let folders = file
+        .ancestors()
+        .skip(1)
+        .take_while(|folder| *folder != root);
+    for folder in folders {
+        // This fails for folders that still contain something, which is the point.
+        if fs::remove_dir(folder).is_err() {
+            break;
+        }
     }
 }
 

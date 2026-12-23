@@ -236,6 +236,15 @@ fn unsaved_changes_are_not_lost_silently() {
 
 /// A game jar with one texture the sample pack has, and two it doesn't.
 fn sample_game(dir: &TempDir, name: &str, format: u32) -> InstalledVersion {
+    sample_game_with(dir, name, format, &[])
+}
+
+fn sample_game_with(
+    dir: &TempDir,
+    name: &str,
+    format: u32,
+    more_textures: &[&str],
+) -> InstalledVersion {
     let jar = dir.path().join(format!("{name}.jar"));
     let mut zip = zip::ZipWriter::new(fs::File::create(&jar).unwrap());
     let files = [
@@ -263,6 +272,11 @@ fn sample_game(dir: &TempDir, name: &str, format: u32) -> InstalledVersion {
             .unwrap();
         zip.write_all(&bytes).unwrap();
     }
+    for path in more_textures {
+        zip.start_file(*path, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&png(16, 16, [9, 9, 9, 255])).unwrap();
+    }
     zip.finish().unwrap();
     InstalledVersion {
         name: name.to_owned(),
@@ -283,7 +297,7 @@ fn missing_textures_can_be_shown_and_added() {
     click(&mut harness, "Missing");
     // The sample pack is for format 15, so the older version is the right one.
     harness.get_by_label("Compared with Minecraft 1.0");
-    harness.get_by_label("2 missing");
+    harness.get_by_label("Missing (2)");
     harness.get_by_label("2 textures");
     harness.get_by_label("pig (missing)");
     assert!(harness.query_by_label("dirt").is_none());
@@ -292,7 +306,7 @@ fn missing_textures_can_be_shown_and_added() {
     harness.get_by_label("305 textures");
     harness.get_by_label("dirt");
 
-    click(&mut harness, "Missing");
+    click(&mut harness, "Missing (2)");
     click(&mut harness, "fire (missing)");
     harness.get_by_label_contains("This is the texture of Minecraft 1.0");
     let new = png(32, 128, [0, 0, 255, 255]);
@@ -302,10 +316,10 @@ fn missing_textures_can_be_shown_and_added() {
     harness.get_by_label("Added, not saved yet");
     harness.get_by_label("32 × 128 pixels");
     harness.get_by_label("4 frames, 0.60 s");
-    harness.get_by_label("1 missing");
+    harness.get_by_label("Missing (1)");
 
     click(&mut harness, "Undo adding");
-    harness.get_by_label("2 missing");
+    harness.get_by_label("Missing (2)");
     harness.get_by_label("16 × 64 pixels");
 
     drop_file(&mut harness, &file);
@@ -317,6 +331,76 @@ fn missing_textures_can_be_shown_and_added() {
         fs::read(fire.with_extension("png.mcmeta")).unwrap(),
         FIRE_METADATA
     );
+}
+
+#[test]
+fn outdated_textures_can_be_renamed() {
+    const OLD: &str = "assets/minecraft/textures/block/grass_path_top.png";
+    const NEW: &str = "assets/minecraft/textures/block/dirt_path_top.png";
+    let (dir, root) = sample_pack();
+    let write = |path: &str, bytes: &[u8]| {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), bytes).unwrap();
+    };
+    let path_top = png(32, 32, [150, 130, 70, 255]);
+    write(OLD, &path_top);
+    // An older name of the same texture, which must not win.
+    write(
+        "assets/minecraft/textures/blocks/grass_path_top.png",
+        &png(8, 8, [1, 1, 1, 255]),
+    );
+    write(
+        "assets/minecraft/textures/block/used_by_model.png",
+        &path_top,
+    );
+    write(
+        "assets/minecraft/models/block/x.json",
+        br#"{"textures": {"all": "block/used_by_model"}}"#,
+    );
+    write("assets/minecraft/optifine/ctm/0.png", &path_top);
+    write("assets/some_mod/textures/block/thing.png", &path_top);
+
+    let mut harness = start_with(Some(&root), vec![sample_game_with(&dir, "1.0", 15, &[NEW])]);
+    // The things, `broken`, `lava` and the two old names.
+    click(&mut harness, "Outdated");
+    harness.get_by_label("Outdated (304)");
+    click(&mut harness, "block");
+    harness.get_by_label("3 textures");
+    assert!(harness.query_by_label_contains("used_by_model").is_none());
+
+    click(&mut harness, "lava (outdated)");
+    harness.get_by_label_contains("It may have been removed");
+    click(&mut harness, "grass_path_top (outdated)");
+    harness.get_by_label("It is called block/dirt_path_top there.");
+    click(&mut harness, "Rename to dirt_path_top");
+    harness.get_by_label("Renamed from block/grass_path_top, not saved yet");
+    harness.get_by_label("Outdated (303)");
+    harness.get_by_label("Missing (2)");
+    assert!(root.join(OLD).exists(), "nothing is written yet");
+
+    click(&mut harness, "Undo renaming");
+    harness.get_by_label("Outdated (304)");
+    harness.get_by_label("Missing (3)");
+
+    click(&mut harness, "Rename 1 texture to its new name");
+    click(&mut harness, "Save 1 change");
+    assert!(!root.join(OLD).exists());
+    assert_eq!(
+        fs::read(root.join(NEW)).unwrap(),
+        path_top,
+        "the latest of the old names wins"
+    );
+}
+
+#[test]
+fn starts_in_the_main_texture_folder() {
+    let (_dir, root) = sample_pack();
+    let file = root.join("assets/minecraft/optifine/ctm/0.png");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, png(16, 16, [0, 0, 0, 255])).unwrap();
+    let harness = start(Some(&root));
+    harness.get_by_label("303 textures");
+    harness.get_by_label("block");
 }
 
 #[test]
@@ -335,11 +419,9 @@ fn screenshot() {
     let var = |name: &str| std::env::var(name).ok();
     let pack = var("UI_PACK").map(PathBuf::from);
     let mut harness = start_with(pack.as_deref(), installed_versions());
-    if let Some(show) = var("UI_SHOW") {
-        click(&mut harness, &show);
-    }
-    if let Some(folder) = var("UI_FOLDER") {
-        click(&mut harness, &folder);
+    // Labels of things to click on, separated by semicolons.
+    for label in var("UI_CLICK").unwrap_or_default().split_terminator(';') {
+        click(&mut harness, label);
     }
     if let Some(texture) = var("UI_SELECT") {
         // Searching first brings the texture into view.

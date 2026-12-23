@@ -280,6 +280,175 @@ fn added_files_are_not_private() {
 }
 
 #[test]
+fn renamed_files_move_when_saved() {
+    const NEW: &str = "assets/minecraft/textures/other/earth.png";
+    let (_dir, folder) = folder_pack();
+    let (_dir2, zip) = zip_pack();
+    for path in [folder, zip] {
+        let mut pack = Pack::open(&path).unwrap();
+        pack.rename(DIRT, NEW).unwrap();
+        assert!(pack.contains(NEW) && !pack.contains(DIRT));
+        assert_eq!(pack.renamed_from(NEW), Some(DIRT));
+        assert_eq!(pack.read(NEW).unwrap(), png(16, 16, 10));
+        let mut on_disk = Pack::open(&path).unwrap();
+        assert!(
+            on_disk.read(DIRT).is_ok() && !on_disk.contains(NEW),
+            "nothing is written yet"
+        );
+
+        pack.save().unwrap();
+        assert!(!pack.has_unsaved_changes());
+        assert_eq!(pack.renamed_from(NEW), None);
+        let mut on_disk = Pack::open(&path).unwrap();
+        assert_eq!(on_disk.entries().len(), 4);
+        assert!(!on_disk.contains(DIRT));
+        assert_eq!(on_disk.read(NEW).unwrap(), png(16, 16, 10));
+    }
+}
+
+#[test]
+fn renaming_can_be_undone() {
+    let (_dir, root) = folder_pack();
+    let mut pack = Pack::open(&root).unwrap();
+    let state = |pack: &mut Pack| {
+        (
+            pack.entries().map(str::to_owned).collect::<Vec<_>>(),
+            pack.read(DIRT).unwrap(),
+        )
+    };
+    let before = state(&mut pack);
+
+    pack.rename(DIRT, "assets/a.png").unwrap();
+    assert!(pack.revert("assets/a.png"));
+    assert_eq!(state(&mut pack), before);
+    assert!(!pack.has_unsaved_changes());
+
+    // Several renames in a row are undone at once.
+    pack.rename(DIRT, "assets/a.png").unwrap();
+    pack.rename("assets/a.png", "assets/b.png").unwrap();
+    assert_eq!(pack.renamed_from("assets/b.png"), Some(DIRT));
+    pack.revert("assets/b.png");
+    assert_eq!(state(&mut pack), before);
+
+    // Going back to the old name is the same as undoing.
+    pack.rename(DIRT, "assets/a.png").unwrap();
+    pack.rename("assets/a.png", DIRT).unwrap();
+    assert_eq!(state(&mut pack), before);
+    assert!(!pack.has_unsaved_changes());
+
+    // Changes from before the rename survive.
+    pack.replace(DIRT, png(8, 8, 77)).unwrap();
+    pack.rename(DIRT, "assets/a.png").unwrap();
+    assert_eq!(pack.read("assets/a.png").unwrap(), png(8, 8, 77));
+    pack.revert("assets/a.png");
+    assert_eq!(pack.read(DIRT).unwrap(), png(8, 8, 77));
+    pack.revert(DIRT);
+    assert_eq!(state(&mut pack), before);
+}
+
+#[test]
+fn renaming_never_overwrites() {
+    let (_dir, root) = folder_pack();
+    let mut pack = Pack::open(&root).unwrap();
+    assert!(matches!(
+        pack.rename(DIRT, STONE),
+        Err(Error::AlreadyExists(_))
+    ));
+    assert!(matches!(
+        pack.rename(DIRT, "../evil.png"),
+        Err(Error::InvalidPath(_))
+    ));
+    // The old name of a renamed file is only free after saving.
+    pack.rename(DIRT, "assets/a.png").unwrap();
+    assert!(matches!(
+        pack.rename(STONE, DIRT),
+        Err(Error::AlreadyExists(_))
+    ));
+
+    // Adding a new file there keeps both.
+    pack.add(DIRT, png(8, 8, 1)).unwrap();
+    pack.save().unwrap();
+    assert_eq!(
+        fs::read(root.join("assets/a.png")).unwrap(),
+        png(16, 16, 10)
+    );
+    assert_eq!(fs::read(root.join(DIRT)).unwrap(), png(8, 8, 1));
+}
+
+#[test]
+fn renaming_does_not_delete_someone_elses_changes() {
+    let (_dir, root) = folder_pack();
+    let mut pack = Pack::open(&root).unwrap();
+    pack.rename(DIRT, "assets/a.png").unwrap();
+    fs::write(root.join(DIRT), "their longer and newer version").unwrap();
+    assert!(matches!(pack.save(), Err(Error::ChangedOnDisk(_))));
+    assert_eq!(
+        fs::read(root.join(DIRT)).unwrap(),
+        b"their longer and newer version"
+    );
+    assert!(root.join("assets/a.png").exists());
+    assert!(pack.has_unsaved_changes(), "the old file still has to go");
+}
+
+#[test]
+fn renaming_removes_folders_it_leaves_empty() {
+    let (_dir, root) = folder_pack();
+    let mut pack = Pack::open(&root).unwrap();
+    pack.rename(DIRT, "assets/a.png").unwrap();
+    pack.save().unwrap();
+    assert!(root.join(STONE).exists());
+    pack.rename(STONE, "assets/b.png").unwrap();
+    pack.save().unwrap();
+    assert!(!root.join("assets/minecraft/textures").exists());
+    assert!(root.join("assets/minecraft/lang/en_us.json").exists());
+}
+
+#[test]
+fn finds_textures_that_the_pack_itself_uses() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pack.zip");
+    let json = |text: &str| text.as_bytes().to_vec();
+    write_zip(
+        &path,
+        &[
+            (
+                "assets/minecraft/models/block/a.json",
+                json(r#"{"textures": {"all": "block/a", "side": "minecraft:block/b"}}"#),
+            ),
+            (
+                "assets/my/font/default.json",
+                json(r#"{"providers": [{"file": "my:font/icons.png"}]}"#),
+            ),
+            (
+                "assets/minecraft/particles/flame.json",
+                json(r#"{"textures": ["minecraft:my_flame"]}"#),
+            ),
+            (
+                "assets/minecraft/equipment/iron.json",
+                json(r#"{"layers": {"humanoid": [{"texture": "steel"}]}}"#),
+            ),
+            (
+                "assets/minecraft/optifine/cit/sword.properties",
+                json("type=item\ntexture=textures/item/my_sword.png\n"),
+            ),
+            ("assets/minecraft/models/broken.json", json("{")),
+        ],
+    );
+    let mentioned = packcore::names::mentioned_textures(&mut Pack::open(&path).unwrap());
+    for path in [
+        "minecraft/textures/block/a",
+        "minecraft/textures/block/b",
+        "my/textures/font/icons",
+        "minecraft/textures/particle/my_flame",
+        "minecraft/textures/entity/equipment/humanoid/steel",
+        "minecraft/textures/item/my_sword",
+    ] {
+        assert!(mentioned.contains(&format!("assets/{path}.png")), "{path}");
+    }
+    assert!(!mentioned.contains("assets/minecraft/textures/block/c.png"));
+}
+
+#[test]
 fn finds_the_version_a_pack_was_made_for() {
     let dir = tempfile::tempdir().unwrap();
     let version = |name: &str, pack_version: &str| {

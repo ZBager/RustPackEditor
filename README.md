@@ -10,6 +10,7 @@ The project is at an early stage. At the moment it can:
 - browse textures by folder, search them, zoom in and play animations
 - replace textures with other PNG files, and export copies of them
 - show which textures a pack is missing compared with an installed Minecraft version, and add them
+- find textures that the game no longer uses under their name, and rename them if the new name is known
 
 Replaced textures are kept in memory until you save. The game's own files are always read-only.
 
@@ -50,5 +51,11 @@ or any other pack:
 ```sh
 PACKCORE_TEST_PACK=path/to/client.jar cargo test -p packcore -- --ignored
 ```
+
+## Texture names
+
+`crates/packcore/src/renames.txt` lists how the game's textures were renamed over time. It is made
+by comparing the images in different versions of the game. To extend it when a new version comes
+out, see `crates/packcore/examples/find_renames.rs`.
 
 This project is not affiliated with Mojang or Microsoft.

@@ -52,6 +52,31 @@ impl Folder {
         tree
     }
 
+    /// The prefix of the folder that is most likely of interest: Minecraft's textures, or those
+    /// of the only mod. Everything, if there is no such folder.
+    pub fn main_folder(&self) -> &str {
+        let mut namespaces = Vec::new();
+        self.find_texture_folders(&mut namespaces);
+        let minecraft = namespaces
+            .iter()
+            .find(|prefix| prefix.starts_with("assets/minecraft/"));
+        match (minecraft, namespaces.as_slice()) {
+            (Some(prefix), _) | (None, [prefix]) => prefix,
+            _ => &self.prefix,
+        }
+    }
+
+    fn find_texture_folders<'a>(&'a self, found: &mut Vec<&'a str>) {
+        // `assets`, the namespace, and then `textures`.
+        if self.prefix.split('/').nth(2) == Some("textures") {
+            found.push(&self.prefix);
+        } else {
+            self.children
+                .iter()
+                .for_each(|child| child.find_texture_folders(found));
+        }
+    }
+
     fn count(&mut self, is_present: bool) {
         self.present += usize::from(is_present);
         self.total += 1;
@@ -75,10 +100,17 @@ impl Folder {
 
 /// Shows the tree. Returns the prefix of a folder if it was clicked.
 pub fn show(ui: &mut Ui, folder: &Folder, selected: &str) -> Option<String> {
-    show_level(ui, folder, selected, 0)
+    let main = folder.main_folder();
+    show_level(ui, folder, selected, main, 0)
 }
 
-fn show_level(ui: &mut Ui, folder: &Folder, selected: &str, depth: usize) -> Option<String> {
+fn show_level(
+    ui: &mut Ui,
+    folder: &Folder,
+    selected: &str,
+    main: &str,
+    depth: usize,
+) -> Option<String> {
     let row = |ui: &mut Ui| {
         let clicked = ui
             .selectable_label(folder.prefix == selected, &folder.label)
@@ -102,11 +134,12 @@ fn show_level(ui: &mut Ui, folder: &Folder, selected: &str, depth: usize) -> Opt
     }
 
     let id = ui.make_persistent_id(("folder", &folder.prefix));
-    let state = CollapsingState::load_with_default_open(ui.ctx(), id, depth < 2);
+    let open = depth < 2 || main.starts_with(&folder.prefix);
+    let state = CollapsingState::load_with_default_open(ui.ctx(), id, open);
     let (_, header, body) = state.show_header(ui, row).body(|ui| {
         let children = folder.children.iter();
         children.fold(None, |clicked, child| {
-            show_level(ui, child, selected, depth + 1).or(clicked)
+            show_level(ui, child, selected, main, depth + 1).or(clicked)
         })
     });
     header.inner.or(body.and_then(|body| body.inner))
@@ -138,6 +171,37 @@ mod tests {
             .map(|child| (child.label.as_str(), child.total))
             .collect();
         assert_eq!(children, [("block", 2), ("entity/pig", 1)]);
+    }
+
+    #[test]
+    fn finds_the_main_folder() {
+        let main = |paths: &[&str]| {
+            let tree = Folder::build("Pack", paths.iter().map(|path| (*path, true)));
+            tree.main_folder().to_owned()
+        };
+        let minecraft = [
+            "assets/minecraft/textures/block/a.png",
+            "assets/minecraft/textures/item/b.png",
+        ];
+        assert_eq!(main(&minecraft), "assets/minecraft/textures/");
+        let optifine = "assets/minecraft/optifine/ctm/0.png";
+        assert_eq!(
+            main(&[optifine, minecraft[0], minecraft[1]]),
+            "assets/minecraft/textures/"
+        );
+        assert_eq!(
+            main(&["assets/a/textures/x.png", minecraft[0]]),
+            "assets/minecraft/textures/block/"
+        );
+        assert_eq!(
+            main(&["assets/a/gui/x.png", "assets/a/textures/x.png"]),
+            "assets/a/textures/"
+        );
+        assert_eq!(
+            main(&["assets/a/textures/x.png", "assets/b/textures/x.png"]),
+            ""
+        );
+        assert_eq!(main(&["pack.png"]), "");
     }
 
     #[test]

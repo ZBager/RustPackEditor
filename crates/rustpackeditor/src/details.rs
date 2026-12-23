@@ -8,7 +8,7 @@ use packcore::{Animation, Texture};
 use crate::{
     canvas,
     dialogs::Purpose,
-    grid::MISSING,
+    grid::{self, MISSING, OUTDATED},
     session::{Player, Preview, Session},
 };
 
@@ -16,10 +16,18 @@ use crate::{
 pub enum Request {
     Dialog(Purpose),
     Revert(String),
+    /// Rename a texture, from the first path to the second one.
+    Rename(String, String),
 }
 
 pub fn show(ui: &mut Ui, session: &mut Session) -> Option<Request> {
     let version = session.compared_with().map(|version| version.name.clone());
+    let version = version.unwrap_or_default();
+    let selected = session.selected();
+    let outdated = selected.is_some_and(|path| session.is_outdated(path));
+    let new_name = selected
+        .filter(|_| outdated)
+        .and_then(|path| session.new_name(path));
     let Some(preview) = &mut session.preview else {
         ui.centered_and_justified(|ui| ui.weak("Select a texture to see it here"));
         return None;
@@ -28,15 +36,32 @@ pub fn show(ui: &mut Ui, session: &mut Session) -> Option<Request> {
     let read_only = session.pack.is_read_only();
     let missing = !session.pack.contains(&preview.path);
     let added = session.pack.is_added(&preview.path);
+    let old_name = session.pack.renamed_from(&preview.path).map(str::to_owned);
 
     ui.add_space(4.0);
     let name = preview.path.rsplit('/').next().unwrap_or(&preview.path);
     ui.heading(name);
     ui.label(RichText::new(&preview.path).small().weak());
     if missing {
-        let version = version.unwrap_or_default();
         let text = format!("Missing from this pack. This is the texture of Minecraft {version}.");
         ui.colored_label(MISSING, text);
+    }
+    let new_name_is_taken = new_name
+        .as_ref()
+        .is_some_and(|path| session.pack.contains(path));
+    if outdated {
+        let text = format!("Minecraft {version} doesn't use a texture with this name.");
+        ui.colored_label(OUTDATED, text);
+        ui.label(match &new_name {
+            Some(new) if new_name_is_taken => {
+                format!(
+                    "It is called {} there, which the pack also has.",
+                    short_name(new)
+                )
+            }
+            Some(new) => format!("It is called {} there.", short_name(new)),
+            None => "It may have been removed, or split into several textures.".to_owned(),
+        });
     }
     ui.add_space(4.0);
 
@@ -52,7 +77,14 @@ pub fn show(ui: &mut Ui, session: &mut Session) -> Option<Request> {
 
     ui.add_space(4.0);
     let mut request = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
+        if let Some(new) = new_name.filter(|_| !new_name_is_taken && !read_only) {
+            let label = format!("Rename to {}", grid::file_stem(&new));
+            let explanation = "Nothing is written until you save.";
+            if ui.button(label).on_hover_text(explanation).clicked() {
+                request = Some(Request::Rename(preview.path.clone(), new));
+            }
+        }
         let replace = ui
             .add_enabled(
                 !read_only,
@@ -67,7 +99,9 @@ pub fn show(ui: &mut Ui, session: &mut Session) -> Option<Request> {
         if replace.clicked() {
             request = Some(Request::Dialog(Purpose::Replace(preview.path.clone())));
         }
-        let undo = if added {
+        let undo = if old_name.is_some() {
+            "Undo renaming"
+        } else if added {
             "Undo adding"
         } else {
             "Undo replacement"
@@ -89,10 +123,11 @@ pub fn show(ui: &mut Ui, session: &mut Session) -> Option<Request> {
         for warning in &preview.warnings {
             ui.colored_label(ui.visuals().warn_fg_color, warning.to_string());
         }
-        let status = match (added, modified) {
-            (true, _) => Some("Added, not saved yet"),
-            (_, true) => Some("Replaced, not saved yet"),
-            _ => None,
+        let status = match &old_name {
+            Some(old) => Some(format!("Renamed from {}, not saved yet", short_name(old))),
+            None if added => Some("Added, not saved yet".to_owned()),
+            None if modified => Some("Replaced, not saved yet".to_owned()),
+            None => None,
         };
         show_facts(ui, preview, status);
     });
@@ -187,7 +222,7 @@ fn show_player(ui: &mut Ui, view: &mut canvas::View, player: &mut Player, animat
     }
 }
 
-fn show_facts(ui: &mut Ui, preview: &Preview, status: Option<&str>) {
+fn show_facts(ui: &mut Ui, preview: &Preview, status: Option<String>) {
     let Ok((texture, _)) = &preview.content else {
         return;
     };
@@ -223,7 +258,7 @@ fn show_facts(ui: &mut Ui, preview: &Preview, status: Option<&str>) {
             );
         }
         if let Some(status) = status {
-            fact("Status", status.to_owned());
+            fact("Status", status);
         }
     });
 
@@ -243,6 +278,14 @@ fn show_facts(ui: &mut Ui, preview: &Preview, status: Option<&str>) {
             ui.monospace(format!("{metadata:#}"));
         });
     }
+}
+
+/// A path without the parts that all textures of the game have in common.
+fn short_name(path: &str) -> &str {
+    let name = path
+        .strip_prefix("assets/minecraft/textures/")
+        .unwrap_or(path);
+    name.strip_suffix(".png").unwrap_or(name)
 }
 
 fn format_size(bytes: usize) -> String {

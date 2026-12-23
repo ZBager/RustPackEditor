@@ -5,7 +5,11 @@ use egui::{
     Stroke, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, text::LayoutJob, vec2,
 };
 
-use crate::{canvas::fit, session::Session, thumbnails::Thumbnail};
+use crate::{
+    canvas::fit,
+    session::{Session, Show},
+    thumbnails::Thumbnail,
+};
 
 const GAP: f32 = 6.0;
 const PADDING: f32 = 6.0;
@@ -13,6 +17,9 @@ const LABEL_ROWS: usize = 2;
 
 /// Marks textures that the pack is missing.
 pub const MISSING: Color32 = Color32::from_rgb(230, 60, 60);
+
+/// Marks textures that the game doesn't use.
+pub const OUTDATED: Color32 = Color32::from_rgb(170, 110, 255);
 
 pub fn show(ui: &mut Ui, session: &mut Session, thumbnail_side: f32) {
     let label_height = ui.text_style_height(&TextStyle::Small) * LABEL_ROWS as f32;
@@ -77,12 +84,21 @@ fn show_cell(
     let path = session.visible()[position].clone();
     let selected = session.selected() == Some(&path);
     let modified = session.pack.is_modified(&path);
-    let missing = session.is_missing(&path);
-    let name = file_stem(&path);
-    let spoken_name = if missing {
-        format!("{name} (missing)")
+    let mark = if session.is_missing(&path) {
+        Some((MISSING, "missing", "Missing from this pack"))
+    } else if session.show() != Show::InPack && session.is_outdated(&path) {
+        Some((
+            OUTDATED,
+            "outdated",
+            "The game doesn't use a texture with this name",
+        ))
     } else {
-        name.to_owned()
+        None
+    };
+    let name = file_stem(&path);
+    let spoken_name = match mark {
+        Some((_, state, _)) => format!("{name} ({state})"),
+        None => name.to_owned(),
     };
 
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -95,9 +111,9 @@ fn show_cell(
     }
 
     let frame = Rect::from_min_size(rect.min + Vec2::splat(PADDING), Vec2::splat(side));
-    if missing {
-        ui.painter()
-            .rect_filled(frame.expand(3.0), 3.0, MISSING.gamma_multiply(0.35));
+    if let Some((color, ..)) = mark {
+        let background = color.gamma_multiply(0.35);
+        ui.painter().rect_filled(frame.expand(3.0), 3.0, background);
     }
     let weak = ui.visuals().weak_text_color();
     let painter = ui.painter().clone();
@@ -121,9 +137,9 @@ fn show_cell(
         Thumbnail::Broken => placeholder("unreadable"),
     }
 
-    if missing {
+    if let Some((color, ..)) = mark {
         // Drawn over the texture, so that it is visible around images that fill the frame.
-        let stroke = Stroke::new(2.0, MISSING);
+        let stroke = Stroke::new(2.0, color);
         ui.painter()
             .rect_stroke(frame.expand(3.0), 3.0, stroke, StrokeKind::Inside);
     }
@@ -144,8 +160,8 @@ fn show_cell(
     );
     let text_color = if modified {
         ui.visuals().warn_fg_color
-    } else if missing && !selected {
-        MISSING
+    } else if let Some((color, ..)) = mark.filter(|_| !selected) {
+        color
     } else {
         visuals.text_color()
     };
@@ -155,10 +171,9 @@ fn show_cell(
             .circle_filled(frame.right_top(), 4.0, ui.visuals().warn_fg_color);
     }
 
-    response.on_hover_text(if missing {
-        format!("{path}\nMissing from this pack")
-    } else {
-        path
+    response.on_hover_text(match mark {
+        Some((_, _, explanation)) => format!("{path}\n{explanation}"),
+        None => path,
     })
 }
 
@@ -200,7 +215,7 @@ fn selected_position(session: &Session) -> Option<usize> {
         .ok()
 }
 
-fn file_stem(path: &str) -> &str {
+pub fn file_stem(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
     name.strip_suffix(".png").unwrap_or(name)
 }
