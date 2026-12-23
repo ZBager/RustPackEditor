@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, io::Cursor};
 
 use image::{ImageFormat, RgbaImage, imageops};
 use serde_json::Value;
@@ -133,6 +133,13 @@ impl Texture {
         }
         warnings
     }
+}
+
+/// Writes an image as a PNG file.
+pub fn encode_png(image: &RgbaImage) -> Result<Vec<u8>> {
+    let mut png = Cursor::new(Vec::new());
+    image.write_to(&mut png, ImageFormat::Png)?;
+    Ok(png.into_inner())
 }
 
 /// Shrinks an image to fit a square of `max` pixels. Smaller images are returned unchanged.

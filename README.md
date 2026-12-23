@@ -9,11 +9,12 @@ The project is at an early stage. At the moment it can:
 - show the textures of any Minecraft version installed with the official launcher or Prism Launcher
 - browse textures by folder, search them, zoom in and play animations
 - replace textures with other PNG files, and export copies of them
+- edit textures in programs like Krita, GIMP or Photoshop, including ones the pack is missing
 - show which textures a pack is missing compared with an installed Minecraft version, and add them
 - find textures that the game no longer uses under their name, and rename them if the new name is known
 - port packs to any installed Minecraft version, newer or older
 
-Replaced textures are kept in memory until you save. The game's own files are always read-only.
+Changed textures are kept in memory until you save. The game's own files are always read-only.
 
 ## Running
 
@@ -30,10 +31,28 @@ cargo run --release -- path/to/pack.zip
 | Ctrl+Shift+O | Open a pack file |
 | Ctrl+S | Save |
 | F5 | Reload the pack from disk |
+| Ctrl+E | Edit the selected texture in the program that was used last |
 | Arrow keys | Move through the textures |
 
 You can also drop files onto the window: a PNG replaces the selected texture (or adds it, if
 it is missing), anything else is opened as a pack. This doesn't work on Wayland yet.
+
+## Editing in other programs
+
+*Edit in …* opens a copy of the selected texture in an image editor. Whenever you save it there, the
+texture changes here too, as an unsaved change like any other. If the pack is missing the texture,
+you get the game's version, and it is added to the pack when you save it in the editor.
+
+The app looks for installed editors: through the start menu on Linux, and in the usual folders on
+Windows and macOS. *Edit with… → Other program…* adds any other one.
+
+- **GIMP** only saves its own format with Ctrl+S. Use *File → Overwrite* instead.
+- **Layers** don't fit into a PNG file. Export the image as a PNG over the opened file to update the
+  texture. You can keep the version with layers next to it.
+
+The copies are in the app's data folder, in `editing` (on Linux
+`~/.local/share/rustpackeditor/editing`). They are deleted when you quit, but other files that you
+save there are kept.
 
 ## Porting
 

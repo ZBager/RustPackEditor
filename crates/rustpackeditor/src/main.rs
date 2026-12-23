@@ -3,13 +3,13 @@
 
 use std::path::PathBuf;
 
-use rustpackeditor::App;
+use rustpackeditor::{APP_ID, App};
 
 fn main() -> eframe::Result {
     let pack = std::env::args_os().nth(1).map(PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_app_id("rustpackeditor")
+            .with_app_id(APP_ID)
             .with_inner_size([1200.0, 760.0])
             .with_min_inner_size([720.0, 420.0]),
         ..Default::default()
@@ -17,6 +17,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "RustPackEditor",
         options,
-        Box::new(|_| Ok(Box::new(App::new(pack)))),
+        Box::new(|cc| Ok(Box::new(App::new(pack, cc.storage)))),
     )
 }

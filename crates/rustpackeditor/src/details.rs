@@ -8,6 +8,8 @@ use packcore::{Animation, Texture};
 use crate::{
     canvas,
     dialogs::Purpose,
+    editing::Edit,
+    editors::{Editor, Editors},
     grid::{self, MISSING, OUTDATED},
     session::{Player, Preview, Session},
 };
@@ -16,11 +18,21 @@ use crate::{
 pub enum Request {
     Dialog(Purpose),
     Revert(String),
+    /// Open the texture at this path in an editor.
+    Edit(String, Editor),
+    /// Remove an editor from the list.
+    ForgetEditor(Editor),
     /// Rename a texture, from the first path to the second one.
     Rename(String, String),
 }
 
-pub fn show(ui: &mut Ui, session: &mut Session) -> Option<Request> {
+/// `edit` is the selected texture's copy in an editor, if it has one.
+pub fn show(
+    ui: &mut Ui,
+    session: &mut Session,
+    editors: &Editors,
+    edit: Option<&Edit>,
+) -> Option<Request> {
     let version = session.compared_with().map(|version| version.name.clone());
     let version = version.unwrap_or_default();
     let selected = session.selected();
@@ -85,6 +97,10 @@ pub fn show(ui: &mut Ui, session: &mut Session) -> Option<Request> {
                 request = Some(Request::Rename(preview.path.clone(), new));
             }
         }
+        let can_edit = !read_only && preview.content.is_ok();
+        request = request
+            .take()
+            .or(show_edit_button(ui, editors, &preview.path, can_edit));
         let replace = ui
             .add_enabled(
                 !read_only,
@@ -117,6 +133,14 @@ pub fn show(ui: &mut Ui, session: &mut Session) -> Option<Request> {
             request = Some(Request::Dialog(Purpose::Export(preview.path.clone())));
         }
     });
+    if let Some(edit) = edit {
+        let editor = &edit.editor;
+        ui.weak(format!(
+            "Opened in {}. {}",
+            editor.name,
+            editor.how_to_save()
+        ));
+    }
     ui.separator();
 
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -130,6 +154,51 @@ pub fn show(ui: &mut Ui, session: &mut Session) -> Option<Request> {
             None => None,
         };
         show_facts(ui, preview, status);
+    });
+    request
+}
+
+/// A button for the editor that was used last, and a menu with the other ones.
+fn show_edit_button(ui: &mut Ui, editors: &Editors, path: &str, enabled: bool) -> Option<Request> {
+    let edit = |editor: &Editor| Request::Edit(path.to_owned(), editor.clone());
+    let choose = || Request::Dialog(Purpose::ChooseEditor(path.to_owned()));
+    let mut request = None;
+    ui.add_enabled_ui(enabled, |ui| {
+        let Some(preferred) = editors.preferred() else {
+            let button = ui
+                .button("Edit with…")
+                .on_hover_text("Choose a program to edit this texture with");
+            request = button.clicked().then(choose);
+            return;
+        };
+        let button = ui
+            .button(format!("Edit in {}", preferred.name))
+            .on_hover_text("Opens a copy. When you save it there, the texture here changes too.");
+        if button.clicked() {
+            request = Some(edit(preferred));
+        }
+        let menu = ui.menu_button("Edit with…", |ui| {
+            for (editor, is_own) in editors.iter() {
+                ui.horizontal(|ui| {
+                    if ui.button(&editor.name).clicked() {
+                        request = Some(edit(editor));
+                        ui.close();
+                    }
+                    let remove = is_own.then(|| ui.small_button("×"));
+                    if remove.is_some_and(|button| {
+                        button.on_hover_text("Remove from this list").clicked()
+                    }) {
+                        request = Some(Request::ForgetEditor(editor.clone()));
+                    }
+                });
+            }
+            ui.separator();
+            if ui.button("Other program…").clicked() {
+                request = Some(choose());
+            }
+        });
+        menu.response
+            .on_hover_text("Choose another program for editing textures");
     });
     request
 }

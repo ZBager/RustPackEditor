@@ -1,6 +1,8 @@
 use std::{
-    fs,
+    env, fs,
     path::{Path, PathBuf},
+    sync::mpsc::{Receiver, Sender, channel},
+    time::Duration,
 };
 
 use egui::{
@@ -10,8 +12,10 @@ use egui::{
 use packcore::minecraft::{InstalledVersion, best_match, installed_versions};
 
 use crate::{
-    details,
+    APP_ID, details,
     dialogs::{Dialogs, Purpose},
+    editing::{Edits, INTERVAL},
+    editors::{Editor, Editors, installed_editors},
     grid,
     porting::{Porting, Request},
     session::{Session, Show},
@@ -23,6 +27,7 @@ const OPEN_FOLDER: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, 
 const OPEN_ARCHIVE: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::O);
 const RELOAD: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F5);
+const EDIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
 
 pub struct App {
     session: Option<Session>,
@@ -33,10 +38,35 @@ pub struct App {
     /// A command that waits until the user decides what to do with unsaved changes.
     awaiting_confirmation: Option<Leave>,
     porting: Option<Porting>,
+    editors: Editors,
+    edits: Edits,
+    /// Explanations from editors that didn't start.
+    failures: (Sender<String>, Receiver<String>),
     may_quit: bool,
     title: String,
     /// The pack from the command line, opened in the first frame.
     initial: Option<PathBuf>,
+}
+
+/// What the app finds on the computer it runs on.
+pub struct Setup {
+    /// The installed versions of the game, from newest to oldest.
+    pub versions: Vec<InstalledVersion>,
+    /// The installed image editors. The first one is suggested.
+    pub editors: Vec<Editor>,
+    /// Where to put the textures that are open in an editor.
+    pub edits_folder: PathBuf,
+}
+
+impl Setup {
+    fn detect() -> Self {
+        let data = eframe::storage_dir(APP_ID).unwrap_or_else(|| env::temp_dir().join(APP_ID));
+        Self {
+            versions: installed_versions(),
+            editors: installed_editors(),
+            edits_folder: data.join("editing"),
+        }
+    }
 }
 
 enum Command {
@@ -50,6 +80,11 @@ enum Command {
     CompareWith(InstalledVersion),
     /// Show the window for porting.
     Port,
+    /// Open the texture at this path in an editor.
+    Edit(String, Editor),
+    /// Open the selected texture in the editor that was used last.
+    EditSelected,
+    ForgetEditor(Editor),
 }
 
 /// Commands that drop the current session, and with it any unsaved changes.
@@ -81,20 +116,27 @@ impl Status {
 
 impl App {
     /// `pack` is opened at the start.
-    pub fn new(pack: Option<PathBuf>) -> Self {
-        Self::with_versions(pack, installed_versions())
+    pub fn new(pack: Option<PathBuf>, storage: Option<&dyn eframe::Storage>) -> Self {
+        let mut app = Self::with_setup(pack, Setup::detect());
+        if let Some(storage) = storage {
+            app.editors.load(storage);
+        }
+        app
     }
 
-    /// Like [`App::new`], but with a given list of game versions, sorted from newest to oldest.
-    pub fn with_versions(pack: Option<PathBuf>, versions: Vec<InstalledVersion>) -> Self {
+    /// Like [`App::new`], but independent of what is installed on this computer.
+    pub fn with_setup(pack: Option<PathBuf>, setup: Setup) -> Self {
         Self {
             session: None,
-            versions,
+            versions: setup.versions,
             dialogs: Dialogs::default(),
             status: Status::default(),
             thumbnail_side: 64.0,
             awaiting_confirmation: None,
             porting: None,
+            editors: Editors::new(setup.editors),
+            edits: Edits::new(setup.edits_folder),
+            failures: channel(),
             may_quit: false,
             title: String::new(),
             initial: pack,
@@ -108,6 +150,13 @@ impl App {
     }
 
     fn run(&mut self, ctx: &Context, frame: &eframe::Frame, command: Command) {
+        // These depend on the latest changes, including those that were just saved in an editor.
+        if matches!(
+            command,
+            Command::Leave(_) | Command::Save | Command::Port | Command::Edit(..)
+        ) {
+            self.take_edits(ctx);
+        }
         match command {
             Command::Dialog(purpose) => self.dialogs.show(ctx, frame, purpose),
             Command::Leave(leave) if self.has_unsaved_changes() => {
@@ -121,6 +170,9 @@ impl App {
                 if let Some(session) = &mut self.session {
                     let was_added = session.pack.is_added(&path);
                     let was_renamed = session.pack.renamed_from(&path).is_some();
+                    if let Some(old_name) = session.pack.renamed_from(&path) {
+                        self.edits.rename(session.pack.root(), &path, old_name);
+                    }
                     session.revert(ctx, &path);
                     self.status.info(if was_renamed {
                         "Restored the old name"
@@ -140,6 +192,99 @@ impl App {
                 if let (Some(session), Some(version)) = (&mut self.session, self.versions.first()) {
                     self.porting = Some(Porting::new(&mut session.pack, version.clone()));
                 }
+            }
+            Command::Edit(path, editor) => {
+                self.edit(ctx, &path, &editor);
+            }
+            Command::EditSelected => {
+                let selected = self.session.as_ref().and_then(Session::selected);
+                match (selected.map(str::to_owned), self.editors.preferred()) {
+                    (None, _) => self.status.error("Select the texture to edit first"),
+                    (Some(path), Some(editor)) => {
+                        let editor = editor.clone();
+                        self.run(ctx, frame, Command::Edit(path, editor));
+                    }
+                    (Some(path), None) => {
+                        self.dialogs.show(ctx, frame, Purpose::ChooseEditor(path));
+                    }
+                }
+            }
+            Command::ForgetEditor(editor) => self.editors.remove(&editor),
+        }
+    }
+
+    /// Opens a texture in an editor. Returns whether the editor could be started.
+    fn edit(&mut self, ctx: &Context, path: &str, editor: &Editor) -> bool {
+        let Some(session) = &mut self.session else {
+            return false;
+        };
+        if session.pack.is_read_only() {
+            self.status
+                .error("The game's own files can only be viewed and exported");
+            return false;
+        }
+        let name = grid::file_stem(path);
+        let file = match self.edits.prepare(session, path, editor) {
+            Ok(file) => file,
+            Err(error) => {
+                self.status.error(format!("Can't edit {name}: {error}"));
+                return false;
+            }
+        };
+        let (failures, ctx) = (self.failures.0.clone(), ctx.clone());
+        let started = editor.open(&file, move |failure| {
+            // Sending only fails if the app has quit in the meantime.
+            let _ = failures.send(failure);
+            ctx.request_repaint();
+        });
+        if let Err(error) = started {
+            self.edits.forget(session.pack.root(), path);
+            self.status.error(error);
+            return false;
+        }
+        self.editors.prefer(editor);
+        self.status.info(format!(
+            "Opened {name} in {}. {}",
+            editor.name,
+            editor.how_to_save()
+        ));
+        true
+    }
+
+    /// Edits a texture with a program that the user has just chosen.
+    fn edit_with(&mut self, ctx: &Context, path: &str, program: &Path) {
+        match Editor::from_file(program) {
+            Ok(editor) => {
+                if self.edit(ctx, path, &editor) {
+                    self.editors.add(program, editor);
+                }
+            }
+            Err(error) => self
+                .status
+                .error(format!("Can't use {}: {error}", program.display())),
+        }
+    }
+
+    /// Takes over textures that were saved in an editor.
+    fn take_edits(&mut self, ctx: &Context) {
+        // The window for porting shows what happens to the pack as it is.
+        let (Some(session), None) = (&mut self.session, &self.porting) else {
+            return;
+        };
+        let root = session.pack.root().to_owned();
+        let changes = self.edits.check(&root, |edit, png| {
+            session.put(ctx, &edit.path, png, edit.metadata.clone())
+        });
+        for change in changes {
+            let name = grid::file_stem(&change.path);
+            let editor = change.editor;
+            match change.result {
+                Ok(()) => self.status.info(format!(
+                    "Updated {name} from {editor}. Save to write it to the pack."
+                )),
+                Err(error) => self
+                    .status
+                    .error(format!("Can't use {name} from {editor}: {error}")),
             }
         }
     }
@@ -206,7 +351,13 @@ impl App {
             return;
         };
         let renamed = count_textures(renames.len());
-        match session.rename(ctx, renames) {
+        let result = session.rename(ctx, renames);
+        for (from, to) in renames {
+            if session.pack.renamed_from(to).is_some() {
+                self.edits.rename(session.pack.root(), from, to);
+            }
+        }
+        match result {
             Ok(0) => self.status.info(format!("Renamed {renamed}. Save to write this to the pack.")),
             Ok(unusual) => self.status.info(format!(
                 "Renamed {renamed}. Check how they look: {unusual} had a different shape in the game."
@@ -336,6 +487,10 @@ impl App {
                 }
                 Purpose::Replace(target) => self.replace(ctx, &target, &file),
                 Purpose::Export(source) => self.export(&source, &file),
+                Purpose::ChooseEditor(path) => {
+                    self.take_edits(ctx);
+                    self.edit_with(ctx, &path, &file);
+                }
                 Purpose::PortTo => {
                     if let Some(porting) = &mut self.porting {
                         porting.set_parent(file);
@@ -372,7 +527,11 @@ impl App {
 
     fn handle_close_button(&mut self, ctx: &Context) {
         let close_requested = ctx.input(|input| input.viewport().close_requested());
-        if close_requested && !self.may_quit && self.has_unsaved_changes() {
+        if !close_requested || self.may_quit {
+            return;
+        }
+        self.take_edits(ctx);
+        if self.has_unsaved_changes() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.awaiting_confirmation = Some(Leave::Quit);
         }
@@ -385,6 +544,7 @@ impl App {
             (OPEN_FOLDER, Command::Dialog(Purpose::OpenFolder)),
             (SAVE, Command::Save),
             (RELOAD, Command::Leave(Leave::Reload)),
+            (EDIT, Command::EditSelected),
         ];
         commands
             .into_iter()
@@ -585,6 +745,28 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Runs before every frame, and also while the window is hidden behind an editor.
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        while let Ok(failure) = self.failures.1.try_recv() {
+            self.status.error(failure);
+        }
+        let Some(session) = &self.session else {
+            return;
+        };
+        match self.edits.next_check(session.pack.root()) {
+            Some(Duration::ZERO) => {
+                self.take_edits(ctx);
+                ctx.request_repaint_after(INTERVAL);
+            }
+            Some(wait) => ctx.request_repaint_after(wait),
+            None => {}
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.editors.save(storage);
+    }
+
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if let Some(path) = self.initial.take() {
@@ -606,12 +788,18 @@ impl eframe::App for App {
             let request = Panel::right("details")
                 .default_size(340.0)
                 .min_size(260.0)
-                .show(ui, |ui| details::show(ui, session))
+                .show(ui, |ui| {
+                    let selected = session.selected();
+                    let edit = selected.and_then(|path| self.edits.get(session.pack.root(), path));
+                    details::show(ui, session, &self.editors, edit)
+                })
                 .inner;
             command = command.or(request.map(|request| match request {
                 details::Request::Dialog(purpose) => Command::Dialog(purpose),
                 details::Request::Revert(path) => Command::Revert(path),
                 details::Request::Rename(from, to) => Command::Rename(vec![(from, to)]),
+                details::Request::Edit(path, editor) => Command::Edit(path, editor),
+                details::Request::ForgetEditor(editor) => Command::ForgetEditor(editor),
             }));
             let browser = CentralPanel::default().show(ui, |ui| {
                 show_browser(ui, session, &self.versions, &mut self.thumbnail_side)

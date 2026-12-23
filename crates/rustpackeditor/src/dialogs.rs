@@ -19,6 +19,8 @@ pub enum Purpose {
     Export(String),
     /// The folder in which to save a converted pack.
     PortTo,
+    /// A program to edit the texture at this path with.
+    ChooseEditor(String),
 }
 
 pub struct Dialogs {
@@ -69,6 +71,17 @@ impl Dialogs {
                     .add_filter("PNG images", &["png"])
                     .pick_file();
                 self.wait(ctx, purpose, future);
+            }
+            Purpose::ChooseEditor(_) => {
+                let mut dialog = dialog.set_title("Choose a program for editing textures");
+                if cfg!(windows) {
+                    dialog = dialog.add_filter("Programs", &["exe"]);
+                } else if cfg!(target_os = "macos") {
+                    dialog = dialog.set_directory("/Applications");
+                } else {
+                    dialog = dialog.set_directory("/usr/bin");
+                }
+                self.wait(ctx, purpose, dialog.pick_file());
             }
             Purpose::PortTo => {
                 let future = dialog

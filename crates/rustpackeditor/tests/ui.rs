@@ -5,6 +5,7 @@ use std::{
     io::{Cursor, Write},
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use egui::{Key, Modifiers, Vec2, ViewportCommand, ViewportEvent, ViewportId};
@@ -13,7 +14,7 @@ use packcore::{
     Pack, RgbaImage,
     minecraft::{InstalledVersion, installed_versions},
 };
-use rustpackeditor::App;
+use rustpackeditor::{App, Editor, Setup};
 use tempfile::TempDir;
 
 const DIRT: &str = "assets/minecraft/textures/block/dirt.png";
@@ -66,10 +67,25 @@ fn start(pack: Option<&Path>) -> Harness<'static, App> {
 }
 
 fn start_with(pack: Option<&Path>, versions: Vec<InstalledVersion>) -> Harness<'static, App> {
+    start_with_editors(pack, versions, Vec::new())
+}
+
+fn start_with_editors(
+    pack: Option<&Path>,
+    versions: Vec<InstalledVersion>,
+    editors: Vec<Editor>,
+) -> Harness<'static, App> {
     let pack = pack.map(Path::to_owned);
+    let temporary = std::env::temp_dir();
+    let parent = pack.as_deref().and_then(Path::parent);
+    let setup = Setup {
+        versions,
+        editors,
+        edits_folder: parent.unwrap_or(&temporary).join("editing"),
+    };
     let mut harness = Harness::builder()
         .with_size(Vec2::new(1200.0, 760.0))
-        .build_eframe(|_| App::with_versions(pack, versions));
+        .build_eframe(|_| App::with_setup(pack, setup));
     settle(&mut harness);
     harness
 }
@@ -477,6 +493,233 @@ fn comparing_needs_an_installed_version() {
     harness.get_by_label("303 textures");
 }
 
+/// An image editor that needs no user: this test program, told to run [`fake_editor`].
+fn painter() -> Editor {
+    let program = std::env::current_exe().unwrap();
+    Editor::new("Painter", program, &["--ignored", "--exact", "fake_editor"])
+}
+
+/// Paints the image that it is started with green.
+#[test]
+#[ignore = "is started by other tests"]
+fn fake_editor() {
+    let file = std::env::args_os().next_back().map(PathBuf::from).unwrap();
+    if file.extension().is_none_or(|extension| extension != "png") {
+        return;
+    }
+    let old = image::open(&file).unwrap();
+    let new = png(old.width(), old.height(), [0, 255, 0, 255]);
+    fs::write(&file, new).unwrap();
+}
+
+/// Other programs need some time, so this waits until the app shows something.
+fn wait_for(harness: &mut Harness<'_, App>, label: &str) {
+    let start = Instant::now();
+    while harness.query_by_label_contains(label).is_none() {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "{label:?} never appeared"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        harness.step();
+    }
+}
+
+#[test]
+fn edits_a_texture_in_another_program() {
+    let (dir, root) = sample_pack();
+    // Editors only offer shades of grey for greyscale images.
+    let mut grey = Cursor::new(Vec::new());
+    image::GrayImage::from_pixel(16, 16, image::Luma([99]))
+        .write_to(&mut grey, image::ImageFormat::Png)
+        .unwrap();
+    let grey = grey.into_inner();
+    fs::write(root.join(DIRT), &grey).unwrap();
+
+    let mut harness = start_with_editors(Some(&root), Vec::new(), vec![painter()]);
+    click(&mut harness, "dirt");
+    click(&mut harness, "Edit in Painter");
+    wait_for(&mut harness, "Updated dirt from Painter");
+    harness.get_by_label("Replaced, not saved yet");
+    assert_eq!(fs::read(root.join(DIRT)).unwrap(), grey);
+
+    // Saving in the editor again, right before saving here.
+    let copy = dir.path().join("editing/Sample").join(DIRT);
+    assert_eq!(image::open(&copy).unwrap().color(), image::ColorType::Rgba8);
+    let new = png(32, 32, [0, 0, 255, 255]);
+    fs::write(&copy, &new).unwrap();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    settle(&mut harness);
+    harness.get_by_label("32 × 32 pixels");
+    assert_eq!(fs::read(root.join(DIRT)).unwrap(), new);
+
+    // The user's own files next to the copy have to survive.
+    let layers = copy.with_extension("kra");
+    fs::write(&layers, "layers").unwrap();
+    let backup = copy.with_extension("png~");
+    fs::write(&backup, "an earlier state").unwrap();
+    drop(harness);
+    assert!(!copy.exists());
+    assert!(!backup.exists());
+    assert!(layers.exists());
+}
+
+#[test]
+fn edits_a_missing_texture() {
+    const FIRE: &str = "assets/minecraft/textures/block/fire.png";
+    let (dir, root) = sample_pack();
+    // The newer version doesn't have the texture anymore.
+    let without = InstalledVersion {
+        name: "2.0".to_owned(),
+        launcher: "Test",
+        jar: root.clone(),
+    };
+    let versions = vec![without, sample_game(&dir, "1.0", 15)];
+    let mut harness = start_with_editors(Some(&root), versions, vec![painter()]);
+    click(&mut harness, "Missing");
+    click(&mut harness, "fire (missing)");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::E);
+    wait_for(&mut harness, "Updated fire from Painter");
+    harness.get_by_label("Added, not saved yet");
+    harness.get_by_label("4 frames, 0.60 s");
+    harness.get_by_label("Missing (1)");
+
+    // Saving again after undoing it adds it again, whatever the pack is compared with by then.
+    click(&mut harness, "Undo adding");
+    harness.get_by_label("Missing (2)");
+    harness.get_by_role(egui::Role::ComboBox).click();
+    settle(&mut harness);
+    click(&mut harness, "2.0");
+    let copy = dir.path().join("editing/Sample").join(FIRE);
+    let new = png(32, 128, [0, 0, 255, 255]);
+    fs::write(&copy, &new).unwrap();
+    wait_for(&mut harness, "Updated fire from Painter");
+    click(&mut harness, "Save 1 change");
+    assert_eq!(fs::read(root.join(FIRE)).unwrap(), new);
+    assert_eq!(
+        fs::read(root.join(format!("{FIRE}.mcmeta"))).unwrap(),
+        FIRE_METADATA
+    );
+    drop(harness);
+    assert!(!dir.path().join("editing").exists());
+}
+
+#[test]
+fn copies_in_editors_are_never_lost() {
+    let (dir, root) = sample_pack();
+    let mut harness = start_with_editors(Some(&root), Vec::new(), vec![painter()]);
+    click(&mut harness, "dirt");
+    click(&mut harness, "Edit in Painter");
+    wait_for(&mut harness, "Updated dirt from Painter");
+    let copy = dir.path().join("editing/Sample").join(DIRT);
+
+    // A file that is still being written isn't an error yet.
+    let new = png(32, 32, [0, 0, 255, 255]);
+    fs::write(&copy, &new[..new.len() / 2]).unwrap();
+    std::thread::sleep(Duration::from_millis(550));
+    harness.step();
+    harness.get_by_label("16 × 16 pixels");
+    assert!(harness.query_by_label_contains("Can't use").is_none());
+    wait_for(&mut harness, "Can't use dirt from Painter");
+    fs::write(&copy, &new).unwrap();
+    wait_for(&mut harness, "Updated dirt from Painter");
+    harness.get_by_label("32 × 32 pixels");
+
+    // Unusable contents stay where they are, and the editor gets a new copy.
+    fs::write(&copy, "not an image").unwrap();
+    wait_for(&mut harness, "Can't use dirt from Painter");
+    click(&mut harness, "Edit in Painter");
+    wait_for(&mut harness, "Updated dirt from Painter");
+    let second = copy.with_file_name("dirt 2.png");
+    assert_eq!(fs::read(&copy).unwrap(), b"not an image");
+
+    // Reloading drops the change here, but the editor stays connected.
+    harness.key_press(Key::F5);
+    settle(&mut harness);
+    click(&mut harness, "Don't save");
+    harness.get_by_label("16 × 16 pixels");
+    assert!(harness.query_by_label("Save 1 change").is_none());
+    // A change that is made at the last moment is noticed too.
+    fs::write(&second, &new).unwrap();
+    let viewport = harness
+        .input_mut()
+        .viewports
+        .entry(ViewportId::ROOT)
+        .or_default();
+    viewport.events.push(ViewportEvent::Close);
+    settle(&mut harness);
+    click(&mut harness, "Save");
+    assert_eq!(fs::read(root.join(DIRT)).unwrap(), new);
+    drop(harness);
+    assert!(copy.exists());
+    assert!(!second.exists());
+}
+
+#[test]
+fn edits_follow_renamed_textures() {
+    const OLD: &str = "assets/minecraft/textures/block/grass_path_top.png";
+    const NEW: &str = "assets/minecraft/textures/block/dirt_path_top.png";
+    let (dir, root) = sample_pack();
+    fs::write(root.join(OLD), png(16, 16, [1, 2, 3, 255])).unwrap();
+    let versions = vec![sample_game_with(&dir, "1.0", 15, &[NEW])];
+    let mut harness = start_with_editors(Some(&root), versions, vec![painter()]);
+    click(&mut harness, "Outdated");
+    click(&mut harness, "grass_path_top (outdated)");
+    click(&mut harness, "Edit in Painter");
+    wait_for(&mut harness, "Updated grass_path_top from Painter");
+    click(&mut harness, "Rename to dirt_path_top");
+
+    let copy = dir.path().join("editing/Sample").join(OLD);
+    let new = png(32, 32, [0, 0, 255, 255]);
+    fs::write(&copy, &new).unwrap();
+    wait_for(&mut harness, "Updated dirt_path_top from Painter");
+    click(&mut harness, "Undo renaming");
+    fs::write(&copy, png(64, 64, [0, 0, 255, 255])).unwrap();
+    wait_for(&mut harness, "Updated grass_path_top from Painter");
+    assert!(harness.query_by_label("dirt_path_top").is_none());
+}
+
+#[test]
+fn problems_with_editors_are_reported() {
+    let (dir, root) = sample_pack();
+    let missing = Editor::new("Missing", dir.path().join("gone"), &[]);
+    let failing = Editor::new(
+        "Failing",
+        std::env::current_exe().unwrap(),
+        &["--no-such-option"],
+    );
+    let mut harness = start_with_editors(Some(&root), Vec::new(), vec![missing, failing]);
+    click(&mut harness, "dirt");
+    click(&mut harness, "Edit in Missing");
+    harness.get_by_label_contains("Can't start Missing");
+    assert!(!dir.path().join("editing").exists());
+
+    click(&mut harness, "Edit with…");
+    click(&mut harness, "Failing");
+    wait_for(&mut harness, "Failing stopped with an error");
+    harness.get_by_label("Edit in Failing");
+}
+
+#[test]
+fn malicious_paths_are_not_written() {
+    let (dir, _root) = sample_pack();
+    let pack = dir.path().join("inner/Evil.zip");
+    fs::create_dir_all(pack.parent().unwrap()).unwrap();
+    let mut zip = zip::ZipWriter::new(fs::File::create(&pack).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("pack.mcmeta", options).unwrap();
+    zip.write_all(b"{}").unwrap();
+    zip.start_file("../../../outside.png", options).unwrap();
+    zip.write_all(&png(16, 16, [1, 2, 3, 255])).unwrap();
+    zip.finish().unwrap();
+    let mut harness = start_with_editors(Some(&pack), Vec::new(), vec![painter()]);
+    click(&mut harness, "outside");
+    click(&mut harness, "Edit in Painter");
+    harness.get_by_label_contains("is not a valid path");
+    assert!(!dir.path().join("inner/editing").exists());
+    assert!(!dir.path().join("outside.png").exists());
+}
+
 /// Renders the app to image files, to look at it or to update the documentation:
 /// `UI_PACK=pack.zip UI_SELECT=dirt UI_OUT=shot.png cargo test screenshot -- --ignored`
 #[test]
@@ -484,7 +727,8 @@ fn comparing_needs_an_installed_version() {
 fn screenshot() {
     let var = |name: &str| std::env::var(name).ok();
     let pack = var("UI_PACK").map(PathBuf::from);
-    let mut harness = start_with(pack.as_deref(), installed_versions());
+    let editors = vec![painter()];
+    let mut harness = start_with_editors(pack.as_deref(), installed_versions(), editors);
     // Labels of things to click on, separated by semicolons.
     for label in var("UI_CLICK").unwrap_or_default().split_terminator(';') {
         click(&mut harness, label);

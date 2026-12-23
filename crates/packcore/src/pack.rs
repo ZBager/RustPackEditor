@@ -472,6 +472,8 @@ pub(crate) fn write_new<'a>(
     }
 
     let parent = path.parent().unwrap_or(Path::new("."));
+    // Only Unix has permissions to set.
+    #[cfg_attr(not(unix), expect(unused_mut))]
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o777));
@@ -499,6 +501,8 @@ pub(crate) fn write_new<'a>(
 /// Writes the new version of `target` to a temporary file next to it.
 fn stage(target: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<NamedTempFile> {
     let dir = target.parent().unwrap_or(Path::new("."));
+    // Only Unix has permissions to set.
+    #[cfg_attr(not(unix), expect(unused_mut))]
     let mut builder = tempfile::Builder::new();
     // Temporary files are private to the user by default. This gives new files the same
     // permissions as those of any other program, and existing files keep theirs.
@@ -605,9 +609,9 @@ fn list_folder(root: &Path) -> Result<BTreeSet<String>> {
     Ok(entries)
 }
 
-/// Rejects paths that could lead outside the pack or don't work on every system. Paths of new
-/// files can come from other archives, which may be malicious.
-fn is_safe_path(path: &str) -> bool {
+/// Whether a path from a pack can be used as part of a real one. Others could lead outside the
+/// folder or don't work on every system, and archives from the internet may be malicious.
+pub fn is_safe_path(path: &str) -> bool {
     !path.contains(['\\', ':', '\0'])
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }

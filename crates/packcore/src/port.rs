@@ -18,7 +18,7 @@ use image::{ImageFormat, ImageReader, RgbaImage};
 use serde_json::{Value, json};
 
 use crate::{
-    Error, Format, Pack, Result, Texture,
+    Error, Format, Pack, Result, Texture, encode_png,
     metadata::parse_json,
     names::{Era, age, find_name, mentioned_in, name_in_version},
     pack::write_new,
@@ -300,10 +300,8 @@ impl Conversion<'_> {
     }
 
     fn write_image(&mut self, path: &str, image: &RgbaImage) -> Result<()> {
-        let mut png = Cursor::new(Vec::new());
-        image.write_to(&mut png, ImageFormat::Png)?;
-        self.files
-            .insert(path.to_owned(), Content::New(png.into_inner()));
+        let png = encode_png(image)?;
+        self.files.insert(path.to_owned(), Content::New(png));
         Ok(())
     }
 

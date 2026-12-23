@@ -383,17 +383,38 @@ impl Session {
     /// Replaces a texture in memory, after checking that the new file is a readable image.
     /// If the pack is missing the texture, it is added.
     pub fn replace(&mut self, ctx: &Context, path: &str, png: Vec<u8>) -> Result<()> {
-        let is_new = self.is_missing(path);
-        let metadata = Texture::read_metadata(self.source_of(path)?, path)?;
-        let texture = Texture::decode(&png, metadata.as_deref())?;
+        let metadata = self.metadata_to_add(path)?;
+        self.put(ctx, path, png, metadata)
+    }
+
+    /// The metadata that has to be added together with a texture, if the pack is missing it.
+    ///
+    /// The game ignores its own metadata for textures that come from a pack. Without a copy, an
+    /// animated texture would stop moving and show all of its frames at once.
+    pub fn metadata_to_add(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
+        if self.pack.contains(path) || self.pack.contains(&metadata_path(path)) {
+            return Ok(None);
+        }
+        Texture::read_metadata(self.source_of(path)?, path)
+    }
+
+    /// Like [`Session::replace`], but with an earlier result of [`Session::metadata_to_add`].
+    /// This also works if the pack isn't compared with that version of the game anymore.
+    pub fn put(
+        &mut self,
+        ctx: &Context,
+        path: &str,
+        png: Vec<u8>,
+        metadata_to_add: Option<Vec<u8>>,
+    ) -> Result<()> {
+        let metadata_path = metadata_path(path);
+        let to_add = metadata_to_add.filter(|_| !self.pack.contains(&metadata_path));
+        let texture = Texture::decode(&png, to_add.as_deref())?;
         self.pack.add(path, png)?;
-        // The game ignores its own metadata for textures that come from a pack. Without a copy,
-        // an animated texture would stop moving and show all of its frames at once.
-        if is_new
-            && texture.problem.is_none()
-            && let Some(metadata) = metadata
+        if texture.problem.is_none()
+            && let Some(metadata) = to_add
         {
-            self.pack.add(&metadata_path(path), metadata)?;
+            self.pack.add(&metadata_path, metadata)?;
         }
         self.texture_changed(ctx, path);
         Ok(())
@@ -492,13 +513,23 @@ impl Session {
             let handle = upload(ctx, path, texture.image.clone());
             (texture, handle)
         });
+        // Keeps the zoom and the position in an animation while a texture is being edited.
+        let size = |content: &Result<(Texture, _)>| {
+            let texture = content.as_ref().ok().map(|(texture, _)| texture);
+            texture.map(|texture| texture.image.dimensions())
+        };
+        let (view, player) = self
+            .preview
+            .take()
+            .filter(|old| old.path == path && size(&old.content) == size(&content))
+            .map_or_else(Default::default, |old| (old.view, old.player));
         self.preview = Some(Preview {
             path: path.to_owned(),
             file_size,
             warnings: self.replacement_warnings(path, &content),
             content,
-            view: View::default(),
-            player: Player::default(),
+            view,
+            player,
         });
     }
 

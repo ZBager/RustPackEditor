@@ -15,7 +15,7 @@ mod texture;
 
 pub use error::{Error, Result};
 pub use metadata::{Format, FormatRange, PackInfo};
-pub use pack::Pack;
-pub use texture::{Animation, Frame, Playback, ReplacementWarning, Texture, shrink};
+pub use pack::{Pack, is_safe_path};
+pub use texture::{Animation, Frame, Playback, ReplacementWarning, Texture, encode_png, shrink};
 
 pub use image::RgbaImage;
