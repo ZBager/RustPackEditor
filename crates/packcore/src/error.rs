@@ -25,6 +25,9 @@ pub enum Error {
     #[error("the pack already has {0}")]
     AlreadyExists(String),
 
+    #[error("{} already exists", .0.display())]
+    TargetExists(PathBuf),
+
     #[error("{0} is not a valid path for a file in a pack")]
     InvalidPath(String),
 

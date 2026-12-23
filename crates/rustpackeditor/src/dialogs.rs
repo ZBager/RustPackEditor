@@ -17,6 +17,8 @@ pub enum Purpose {
     Replace(String),
     /// Copy the texture at this path out of the pack.
     Export(String),
+    /// The folder in which to save a converted pack.
+    PortTo,
 }
 
 pub struct Dialogs {
@@ -66,6 +68,12 @@ impl Dialogs {
                     .set_title("Choose the new texture")
                     .add_filter("PNG images", &["png"])
                     .pick_file();
+                self.wait(ctx, purpose, future);
+            }
+            Purpose::PortTo => {
+                let future = dialog
+                    .set_title("Choose the folder for the new pack")
+                    .pick_folder();
                 self.wait(ctx, purpose, future);
             }
             Purpose::Export(path) => {

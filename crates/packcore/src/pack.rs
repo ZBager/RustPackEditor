@@ -442,6 +442,60 @@ fn write_archive(
     out.flush().map_err(Error::io(path))
 }
 
+/// Writes a new pack to a folder, or to an archive if the path ends with `.zip`. It appears
+/// there only once it is complete, and never replaces anything.
+pub(crate) fn write_new<'a>(
+    path: &Path,
+    files: impl Iterator<Item = Result<(&'a str, Vec<u8>)>>,
+) -> Result<()> {
+    let exists = || Error::TargetExists(path.to_owned());
+    if fs::symlink_metadata(path).is_ok() {
+        return Err(exists());
+    }
+    let is_zip = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
+    if is_zip {
+        let staged = stage(path, |out| {
+            let mut writer = ZipWriter::new(BufWriter::new(out));
+            for file in files {
+                let (name, bytes) = file?;
+                writer
+                    .start_file(name, SimpleFileOptions::default())
+                    .map_err(Error::archive(path))?;
+                writer.write_all(&bytes).map_err(Error::io(path))?;
+            }
+            let mut out = writer.finish().map_err(Error::archive(path))?;
+            out.flush().map_err(Error::io(path))
+        })?;
+        return commit_new(staged, path);
+    }
+
+    let parent = path.parent().unwrap_or(Path::new("."));
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o777));
+    let staged = builder.tempdir_in(parent).map_err(Error::io(parent))?;
+    for file in files {
+        let (name, bytes) = file?;
+        if !is_safe_path(name) {
+            return Err(Error::InvalidPath(name.to_owned()));
+        }
+        let file = staged.path().join(name);
+        if let Some(folder) = file.parent() {
+            fs::create_dir_all(folder).map_err(Error::io(folder))?;
+        }
+        fs::write(&file, bytes).map_err(Error::io(&file))?;
+    }
+    if fs::symlink_metadata(path).is_ok() {
+        return Err(exists());
+    }
+    fs::rename(staged.path(), path).map_err(Error::io(path))?;
+    // The folder has moved, so there is nothing left to clean up.
+    let _ = staged.keep();
+    Ok(())
+}
+
 /// Writes the new version of `target` to a temporary file next to it.
 fn stage(target: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<NamedTempFile> {
     let dir = target.parent().unwrap_or(Path::new("."));

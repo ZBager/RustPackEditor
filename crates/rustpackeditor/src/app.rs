@@ -13,6 +13,7 @@ use crate::{
     details,
     dialogs::{Dialogs, Purpose},
     grid,
+    porting::{Porting, Request},
     session::{Session, Show},
     tree,
 };
@@ -31,6 +32,7 @@ pub struct App {
     thumbnail_side: f32,
     /// A command that waits until the user decides what to do with unsaved changes.
     awaiting_confirmation: Option<Leave>,
+    porting: Option<Porting>,
     may_quit: bool,
     title: String,
     /// The pack from the command line, opened in the first frame.
@@ -46,6 +48,8 @@ enum Command {
     Rename(Vec<(String, String)>),
     Show(Show),
     CompareWith(InstalledVersion),
+    /// Show the window for porting.
+    Port,
 }
 
 /// Commands that drop the current session, and with it any unsaved changes.
@@ -90,6 +94,7 @@ impl App {
             status: Status::default(),
             thumbnail_side: 64.0,
             awaiting_confirmation: None,
+            porting: None,
             may_quit: false,
             title: String::new(),
             initial: pack,
@@ -131,6 +136,39 @@ impl App {
             Command::CompareWith(version) => {
                 self.compare_with(ctx, version);
             }
+            Command::Port => {
+                if let (Some(session), Some(version)) = (&mut self.session, self.versions.first()) {
+                    self.porting = Some(Porting::new(&mut session.pack, version.clone()));
+                }
+            }
+        }
+    }
+
+    fn show_porting(&mut self, ctx: &Context, frame: &eframe::Frame) {
+        let (Some(porting), Some(session)) = (&mut self.porting, &mut self.session) else {
+            self.porting = None;
+            return;
+        };
+        // The question about unsaved changes comes first.
+        if self.awaiting_confirmation.is_some() {
+            return;
+        }
+        let can_open_dialog = !self.dialogs.is_open();
+        match porting.show(ctx, &session.pack, &self.versions, can_open_dialog) {
+            Some(Request::Close) => self.porting = None,
+            Some(Request::ChooseVersion(version)) => {
+                porting.set_version(&mut session.pack, version);
+            }
+            Some(Request::ChooseFolder) => self.dialogs.show(ctx, frame, Purpose::PortTo),
+            Some(Request::Save) => {
+                if let Some(path) = porting.save(&mut session.pack) {
+                    self.porting = None;
+                    self.status
+                        .info(format!("Saved the new pack to {}", path.display()));
+                    self.run(ctx, frame, Command::Leave(Leave::Open(path)));
+                }
+            }
+            None => {}
         }
     }
 
@@ -298,6 +336,11 @@ impl App {
                 }
                 Purpose::Replace(target) => self.replace(ctx, &target, &file),
                 Purpose::Export(source) => self.export(&source, &file),
+                Purpose::PortTo => {
+                    if let Some(porting) = &mut self.porting {
+                        porting.set_parent(file);
+                    }
+                }
             }
         }
     }
@@ -347,7 +390,7 @@ impl App {
             .into_iter()
             .find(|(shortcut, _)| ctx.input_mut(|input| input.consume_shortcut(shortcut)))
             .map(|(_, command)| command)
-            .filter(|_| self.awaiting_confirmation.is_none())
+            .filter(|_| self.awaiting_confirmation.is_none() && self.porting.is_none())
     }
 
     fn update_title(&mut self, ctx: &Context) {
@@ -425,6 +468,13 @@ impl App {
                     "Save",
                     Some(&SAVE),
                     Command::Save,
+                );
+                item(
+                    ui,
+                    has_session && !self.versions.is_empty(),
+                    "Port to another version…",
+                    None,
+                    Command::Port,
                 );
                 item(
                     ui,
@@ -577,6 +627,7 @@ impl eframe::App for App {
         if let Some(command) = command {
             self.run(&ctx, frame, command);
         }
+        self.show_porting(&ctx, frame);
         self.show_confirmation(&ctx);
         self.update_title(&ctx);
     }

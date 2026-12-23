@@ -393,6 +393,72 @@ fn outdated_textures_can_be_renamed() {
 }
 
 #[test]
+fn ports_a_pack_to_another_version() {
+    const OLD: &str = "assets/minecraft/textures/block/grass_path_top.png";
+    const NEW: &str = "assets/minecraft/textures/block/dirt_path_top.png";
+    let (dir, root) = sample_pack();
+    let path_top = png(32, 32, [150, 130, 70, 255]);
+    fs::write(root.join(OLD), &path_top).unwrap();
+    let versions = vec![
+        sample_game_with(&dir, "2.0", 34, &[NEW]),
+        sample_game(&dir, "1.0", 15),
+    ];
+    let mut harness = start_with(Some(&root), versions);
+    let open_window = |harness: &mut Harness<'_, App>| {
+        click(harness, "File");
+        click(harness, "Port to another version…");
+    };
+
+    open_window(&mut harness);
+    harness.get_by_label("1 file renamed");
+    // The things, `broken` and `lava`.
+    harness.get_by_label("Not used by this version (302)");
+    click(&mut harness, "Cancel");
+    assert!(harness.query_by_label("1 file renamed").is_none());
+
+    // The other version still has the old name.
+    open_window(&mut harness);
+    harness.get_by_role(egui::Role::ComboBox).click();
+    settle(&mut harness);
+    click(&mut harness, "1.0");
+    harness.get_by_label("Only the version in pack.mcmeta changes");
+    harness.get_by_role(egui::Role::ComboBox).click();
+    settle(&mut harness);
+    click(&mut harness, "2.0");
+
+    click(&mut harness, "Save and open new pack");
+    let new = fs::canonicalize(dir.path().join("Sample (2.0)")).unwrap();
+    assert_eq!(fs::read(new.join(NEW)).unwrap(), path_top);
+    assert!(!new.join(OLD).exists());
+    assert!(root.join(OLD).exists(), "the original stays as it is");
+    harness.get_by_label("Format 34");
+    harness.get_by_label(&format!("Opened {}", new.display()));
+
+    // Porting the original again finds another name instead of overwriting anything.
+    let mut harness = start_with(Some(&root), vec![sample_game(&dir, "2.0", 34)]);
+    open_window(&mut harness);
+    harness.get_by_label_contains("Sample (2.0) 2");
+}
+
+#[test]
+fn porting_a_changed_pack_keeps_the_changes() {
+    let (dir, root) = sample_pack();
+    let mut harness = start_with(Some(&root), vec![sample_game(&dir, "2.0", 34)]);
+    let new = png(32, 32, [1, 2, 3, 255]);
+    replace_dirt(&mut harness, &dir, &new);
+    click(&mut harness, "File");
+    click(&mut harness, "Port to another version…");
+    click(&mut harness, "Save and open new pack");
+    let ported = dir.path().join("Sample (2.0)");
+    assert_eq!(fs::read(ported.join(DIRT)).unwrap(), new);
+    // The original still has them unsaved, and opening the new pack would lose them.
+    harness.get_by_label("Save your changes?");
+    click(&mut harness, "Cancel");
+    harness.get_by_label("Format 15");
+    harness.get_by_label("Save 1 change");
+}
+
+#[test]
 fn starts_in_the_main_texture_folder() {
     let (_dir, root) = sample_pack();
     let file = root.join("assets/minecraft/optifine/ctm/0.png");

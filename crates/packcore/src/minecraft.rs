@@ -22,11 +22,27 @@ pub struct InstalledVersion {
 }
 
 impl InstalledVersion {
-    /// The resource format this version uses. Versions before 1.14 don't say.
+    /// The resource format this version uses.
     pub fn resource_format(&self) -> Option<Format> {
         let mut jar = Pack::open(&self.jar).ok()?;
-        Format::from_version_json(&jar.read("version.json").ok()?)
+        match jar.read("version.json") {
+            Ok(json) => Format::from_version_json(&json),
+            Err(_) => format_before_1_14(&self.name),
+        }
     }
+}
+
+/// The first versions with resource packs don't say which format they use.
+fn format_before_1_14(name: &str) -> Option<Format> {
+    let mut numbers = name.strip_prefix("1.")?.split('.');
+    let major = match numbers.next()?.parse().ok()? {
+        6..=8 => 1,
+        9 | 10 => 2,
+        11 | 12 => 3,
+        13 => 4,
+        _ => return None,
+    };
+    Some(Format { major, minor: None })
 }
 
 /// Finds the newest version that a pack with these formats was made for.

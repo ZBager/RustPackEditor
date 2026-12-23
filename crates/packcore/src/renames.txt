@@ -585,6 +585,7 @@ entity/pig/temperate_pig entity/pig/pig_temperate
 entity/pig/warm_pig entity/pig/pig_warm
 entity/projectiles/spectral_arrow entity/projectiles/arrow_spectral
 entity/projectiles/tipped_arrow entity/projectiles/arrow_tipped
+entity/sheep/sheep_fur entity/sheep/sheep_wool
 entity/shield_base entity/shield/shield_base
 entity/shield_base_nopattern entity/shield/shield_base_nopattern
 entity/shulker/shulker_silver entity/shulker/shulker_light_gray
@@ -879,6 +880,8 @@ items/leather_helmet_overlay item/leather_helmet_overlay
 items/leather_leggings item/leather_leggings
 items/leather_leggings_overlay item/leather_leggings_overlay
 items/magma_cream item/magma_cream
+items/map_empty item/map
+items/map_filled item/filled_map
 items/map_filled_markings item/filled_map_markings
 items/melon item/melon_slice
 items/melon_speckled item/glistering_melon_slice

@@ -11,6 +11,7 @@ The project is at an early stage. At the moment it can:
 - replace textures with other PNG files, and export copies of them
 - show which textures a pack is missing compared with an installed Minecraft version, and add them
 - find textures that the game no longer uses under their name, and rename them if the new name is known
+- port packs to any installed Minecraft version, newer or older
 
 Replaced textures are kept in memory until you save. The game's own files are always read-only.
 
@@ -34,6 +35,23 @@ cargo run --release -- path/to/pack.zip
 You can also drop files onto the window: a PNG replaces the selected texture (or adds it, if
 it is missing), anything else is opened as a pack. This doesn't work on Wayland yet.
 
+## Porting
+
+*File → Port to another version…* converts the open pack and saves the result as a new one. The
+original is never changed. Porting covers:
+
+- textures, models and blockstates that have another name in the version, and the references to
+  them in other files
+- images such as `gui/icons.png` that were split into many small ones over time, in both directions
+- the files that choose the model of an item since 1.21.4, if they always choose the same one
+- the version in `pack.mcmeta`
+
+The window lists what is left to do by hand. That includes textures whose layout changed, blocks
+that were split into several in 1.13, and items that change their model with their state.
+Overlays, language files and OptiFine rules are copied unchanged.
+
+There is also a command line version: `cargo run --release --example port -- pack game.jar new-pack`
+
 ## Structure
 
 - `crates/packcore` reads and changes packs. It doesn't depend on the user interface.
@@ -52,10 +70,16 @@ or any other pack:
 PACKCORE_TEST_PACK=path/to/client.jar cargo test -p packcore -- --ignored
 ```
 
-## Texture names
+## Names in different versions
 
-`crates/packcore/src/renames.txt` lists how the game's textures were renamed over time. It is made
-by comparing the images in different versions of the game. To extend it when a new version comes
-out, see `crates/packcore/examples/find_renames.rs`.
+Three lists in `crates/packcore/src` describe how the game's files changed over time. They are made
+by comparing the files of many versions, with the programs in `crates/packcore/examples`. Run
+those again when a new version comes out.
+
+| List | Contents | Made by |
+| --- | --- | --- |
+| `renames.txt` | Renamed textures | `find_renames.rs` |
+| `model_renames.txt` | Renamed models and blockstates | `find_model_renames.rs` |
+| `sprites.txt` | Images that were split into smaller ones | `find_sprites.rs` |
 
 This project is not affiliated with Mojang or Microsoft.
