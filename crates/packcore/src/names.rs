@@ -112,52 +112,48 @@ pub fn age(path: &str) -> usize {
 ///
 /// Some of the paths may not exist. Files that can't be read are skipped.
 pub fn mentioned_textures(pack: &mut Pack) -> HashSet<String> {
-    mentioned_in(pack, |_| true)
-}
-
-/// Like [`mentioned_textures`], but reads only some of the files.
-pub(crate) fn mentioned_in(pack: &mut Pack, include: impl Fn(&str) -> bool) -> HashSet<String> {
-    let is_relevant = |path: &&str| {
-        let extension = path.rsplit('.').next().unwrap_or_default();
-        path.starts_with("assets/")
-            && ["json", "properties", "jem", "jpm"].contains(&extension)
-            && include(path)
-    };
-    let files: Vec<String> = pack
-        .entries()
-        .filter(is_relevant)
-        .map(str::to_owned)
-        .collect();
+    let files = pack.entries().filter(|path| mentions(path));
+    let files: Vec<String> = files.map(str::to_owned).collect();
     let mut mentioned = HashSet::new();
     for file in files {
-        let Ok(bytes) = pack.read(&file) else {
-            continue;
-        };
-        if file.ends_with(".properties") {
-            for line in String::from_utf8_lossy(&bytes).lines() {
-                if let Some((_, value)) = line.split_once('=') {
-                    value
-                        .split_whitespace()
-                        .for_each(|word| add_texture(word, "", &mut mentioned));
-                }
-            }
-        } else if let Ok(json) = parse_json(&bytes) {
-            // Some kinds of files leave out the start of the path.
-            match file.split('/').nth(2) {
-                Some("particles") => add_strings(&json, "particle/", &mut mentioned),
-                Some("post_effect" | "shaders") => add_strings(&json, "effect/", &mut mentioned),
-                Some("equipment") => {
-                    for (layer, textures) in json["layers"].as_object().into_iter().flatten() {
-                        let folder = format!("entity/equipment/{layer}/");
-                        add_strings(textures, &folder, &mut mentioned);
-                    }
-                }
-                _ => {}
-            }
-            add_strings(&json, "", &mut mentioned);
+        if let Ok(bytes) = pack.read(&file) {
+            add_mentioned(&file, &bytes, &mut mentioned);
         }
     }
     mentioned
+}
+
+/// Whether a file can mention textures.
+pub(crate) fn mentions(path: &str) -> bool {
+    let extension = path.rsplit('.').next().unwrap_or_default();
+    path.starts_with("assets/") && ["json", "properties", "jem", "jpm"].contains(&extension)
+}
+
+/// Adds the paths of all textures that a file mentions.
+pub(crate) fn add_mentioned(file: &str, bytes: &[u8], mentioned: &mut HashSet<String>) {
+    if file.ends_with(".properties") {
+        for line in String::from_utf8_lossy(bytes).lines() {
+            if let Some((_, value)) = line.split_once('=') {
+                value
+                    .split_whitespace()
+                    .for_each(|word| add_texture(word, "", mentioned));
+            }
+        }
+    } else if let Ok(json) = parse_json(bytes) {
+        // Some kinds of files leave out the start of the path.
+        match file.split('/').nth(2) {
+            Some("particles") => add_strings(&json, "particle/", mentioned),
+            Some("post_effect" | "shaders") => add_strings(&json, "effect/", mentioned),
+            Some("equipment") => {
+                for (layer, textures) in json["layers"].as_object().into_iter().flatten() {
+                    let folder = format!("entity/equipment/{layer}/");
+                    add_strings(textures, &folder, mentioned);
+                }
+            }
+            _ => {}
+        }
+        add_strings(&json, "", mentioned);
+    }
 }
 
 fn add_strings(json: &Value, folder: &str, mentioned: &mut HashSet<String>) {

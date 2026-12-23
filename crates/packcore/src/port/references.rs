@@ -87,9 +87,10 @@ pub fn visit(
 ) {
     match file.split('/').nth(2) {
         Some("blockstates") => {
-            visit_models(json, model_folder, &mut found);
+            visit_models(json, &["model"], model_folder, &mut found);
         }
-        Some("items") => visit_models(json, "", &mut found),
+        // Special models have a base that tells where they are.
+        Some("items") => visit_models(json, &["model", "base"], "", &mut found),
         Some("models") => {
             if let Some(text) = string(json.get_mut("parent")) {
                 found(Reference {
@@ -99,7 +100,7 @@ pub fn visit(
                 });
             }
             if let Some(overrides) = json.get_mut("overrides") {
-                visit_models(overrides, "", &mut found);
+                visit_models(overrides, &["model"], "", &mut found);
             }
             let textures = json.get_mut("textures").and_then(Value::as_object_mut);
             for texture in textures
@@ -151,24 +152,29 @@ pub fn visit(
     }
 }
 
-/// Finds every `"model": "name"`, however deep it is nested.
-fn visit_models(json: &mut Value, folder: &'static str, found: &mut impl FnMut(Reference)) {
+/// Finds every `"model": "name"`, however deep it is nested. `keys` are the fields with names.
+fn visit_models(
+    json: &mut Value,
+    keys: &[&str],
+    folder: &'static str,
+    found: &mut impl FnMut(Reference),
+) {
     match json {
         Value::Array(items) => {
             for item in items {
-                visit_models(item, folder, found);
+                visit_models(item, keys, folder, found);
             }
         }
         Value::Object(fields) => {
             for (key, field) in fields {
                 match field {
-                    Value::String(text) if key == "model" => found(Reference {
+                    Value::String(text) if keys.contains(&key.as_str()) => found(Reference {
                         text,
                         kind: Kind::Model,
                         folder,
                     }),
                     Value::String(_) => {}
-                    field => visit_models(field, folder, found),
+                    field => visit_models(field, keys, folder, found),
                 }
             }
         }

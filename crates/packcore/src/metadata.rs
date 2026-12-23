@@ -49,19 +49,7 @@ impl FormatRange {
                 max: Format::from_json(&pack["max_format"])?,
             })
         };
-        let supported = || {
-            let value = &pack["supported_formats"];
-            let (min, max) = match value {
-                Value::Number(_) => (value, value),
-                Value::Array(range) => (range.first()?, range.get(1)?),
-                Value::Object(range) => (range.get("min_inclusive")?, range.get("max_inclusive")?),
-                _ => return None,
-            };
-            Some(Self {
-                min: Format::from_json(min)?,
-                max: Format::from_json(max)?,
-            })
-        };
+        let supported = || Self::from_list(&pack["supported_formats"]);
         let single = || {
             let format = Format::from_json(&pack["pack_format"])?;
             Some(Self {
@@ -70,6 +58,28 @@ impl FormatRange {
             })
         };
         min_max().or_else(supported).or_else(single)
+    }
+
+    /// The versions that a part of a pack is for.
+    pub(crate) fn from_overlay(entry: &Value) -> Option<Self> {
+        let min = Format::from_json(&entry["min_format"]);
+        let max = Format::from_json(&entry["max_format"]);
+        let min_max = min.zip(max).map(|(min, max)| Self { min, max });
+        min_max.or_else(|| Self::from_list(&entry["formats"]))
+    }
+
+    /// Accepts `15`, `[15, 34]` and an object with both ends.
+    fn from_list(value: &Value) -> Option<Self> {
+        let (min, max) = match value {
+            Value::Number(_) => (value, value),
+            Value::Array(range) => (range.first()?, range.get(1)?),
+            Value::Object(range) => (range.get("min_inclusive")?, range.get("max_inclusive")?),
+            _ => return None,
+        };
+        Some(Self {
+            min: Format::from_json(min)?,
+            max: Format::from_json(max)?,
+        })
     }
 }
 

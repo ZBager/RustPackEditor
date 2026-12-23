@@ -356,18 +356,46 @@ fn puts_sheets_together_for_older_versions() {
 const SWORD: &str = "assets/minecraft/items/sword.json";
 const SWORD_MODEL: &str = "assets/minecraft/models/item/sword.json";
 
+const BOW: &str = "assets/minecraft/items/bow.json";
+const BOW_MODEL: &str = "assets/minecraft/models/item/bow.json";
+
+fn item_model(name: &str) -> Value {
+    json!({"type": "minecraft:model", "model": name})
+}
+
+fn definition(name: &str) -> Vec<u8> {
+    text(json!({ "model": item_model(name) }))
+}
+
+fn simple_model(texture: &str) -> Vec<u8> {
+    text(json!({"parent": "item/generated", "textures": {"layer0": texture}}))
+}
+
+/// The model that most items are based on. The game has it in every version.
+fn generated() -> (&'static str, Vec<u8>) {
+    let path = "assets/minecraft/models/item/generated.json";
+    (path, text(json!({"parent": "builtin/generated"})))
+}
+
+/// A blockstate file with one model for each state.
+fn variants(states: &[(&str, &str)]) -> Vec<u8> {
+    let variants: serde_json::Map<String, Value> = states
+        .iter()
+        .map(|(state, model)| ((*state).to_owned(), json!({ "model": model })))
+        .collect();
+    text(json!({ "variants": variants }))
+}
+
 #[test]
 fn items_get_a_definition_if_the_game_uses_another_model() {
-    let model = text(json!({"overrides": [], "textures": {"layer0": "item/sword"}}));
-    let definition =
-        |model: &str| text(json!({"model": {"type": "minecraft:model", "model": model}}));
-    let bow = "assets/minecraft/models/item/bow.json";
     let mut new = Converted::new(
         &[
             mcmeta(34),
-            (SWORD_MODEL, model.clone()),
+            (
+                SWORD_MODEL,
+                text(json!({"overrides": [], "textures": {"layer0": "item/sword"}})),
+            ),
             ("assets/minecraft/models/item/axe.json", b"{}".to_vec()),
-            (bow, b"{}".to_vec()),
         ],
         &[
             ("item/sword", plain(16, 16, 0)),
@@ -377,10 +405,6 @@ fn items_get_a_definition_if_the_game_uses_another_model() {
                 definition("minecraft:item/axe"),
             ),
             ("assets/minecraft/models/item/axe.json", b"{}".to_vec()),
-            (
-                "assets/minecraft/items/bow.json",
-                text(json!({"model": {"type": "minecraft:condition"}})),
-            ),
         ],
         55,
     );
@@ -389,8 +413,9 @@ fn items_get_a_definition_if_the_game_uses_another_model() {
         json!({"model": {"type": "minecraft:model", "model": "minecraft:item/sword"}})
     );
     assert!(!new.has("assets/minecraft/items/axe.json"));
-    assert_eq!(new.issues(SWORD_MODEL), [&Issue::ItemOverrides]);
-    assert_eq!(new.issues(bow), [&Issue::ItemDefinition]);
+    assert_eq!(new.issues(SWORD_MODEL), [] as [&Issue; 0]);
+    let model = new.json(SWORD_MODEL);
+    assert_eq!(model, json!({"textures": {"layer0": "item/sword"}}));
 
     let mut old = Converted::new(
         &[
@@ -403,6 +428,413 @@ fn items_get_a_definition_if_the_game_uses_another_model() {
     );
     assert_eq!(old.json(SWORD_MODEL), json!({"parent": "block/sword"}));
     assert!(!old.has(SWORD));
+}
+
+#[test]
+fn models_that_change_while_an_item_is_used_are_converted_in_both_directions() {
+    let drawn = "assets/minecraft/models/item/bow_drawn.json";
+    let mut model = json!({"parent": "item/generated", "textures": {"layer0": "item/bow"}});
+    let overrides = json!([{"predicate": {"pulling": 1}, "model": "item/bow_drawn"}]);
+    model["overrides"] = overrides.clone();
+    let game = [
+        (BOW, definition("minecraft:item/bow")),
+        (BOW_MODEL, simple_model("item/bow")),
+        ("item/bow", plain(16, 16, 0)),
+        generated(),
+    ];
+    let files = [
+        mcmeta(34),
+        (BOW_MODEL, text(model)),
+        (drawn, simple_model("item/bow")),
+    ];
+    let mut new = Converted::new(&files, &game, 55);
+    let tree = new.json(BOW)["model"].clone();
+    assert_eq!(tree["type"], "minecraft:condition");
+    assert_eq!(tree["property"], "minecraft:using_item");
+    assert_eq!(tree["on_true"], item_model("minecraft:item/bow_drawn"));
+    assert_eq!(tree["on_false"], item_model("minecraft:item/bow"));
+    assert_eq!(new.json(BOW_MODEL).get("overrides"), None);
+    assert!(new.port.report().notes.is_empty());
+
+    let files = [
+        mcmeta(55),
+        (BOW, text(json!({ "model": tree }))),
+        (BOW_MODEL, simple_model("item/bow")),
+        (drawn, simple_model("item/bow")),
+    ];
+    let mut old = Converted::new(&files, &game[1..], 34);
+    assert!(!old.has(BOW));
+    let list = &old.json(BOW_MODEL)["overrides"];
+    assert_eq!(list[0]["predicate"], json!({"pulling": 1}));
+    assert_eq!(list[0]["model"], "minecraft:item/bow_drawn");
+    assert!(old.port.report().notes.is_empty());
+}
+
+#[test]
+fn what_an_older_version_cannot_know_about_an_item_is_noted() {
+    let tree = json!({
+        "type": "minecraft:condition",
+        "property": "minecraft:view_entity",
+        "on_true": item_model("item/other"),
+        "on_false": item_model("item/bow"),
+    });
+    let new = Converted::new(
+        &[
+            mcmeta(55),
+            (BOW, text(json!({ "model": tree }))),
+            (BOW_MODEL, simple_model("item/bow")),
+            (
+                "assets/minecraft/models/item/other.json",
+                simple_model("item/bow"),
+            ),
+        ],
+        &[
+            (BOW_MODEL, simple_model("item/bow")),
+            ("item/bow", plain(16, 16, 0)),
+            generated(),
+        ],
+        34,
+    );
+    assert_eq!(new.issues(BOW_MODEL), [&Issue::ItemDefinition]);
+}
+
+const SLAB: &str = "assets/minecraft/blockstates/oak_slab.json";
+const DOUBLE_SLAB: &str = "assets/minecraft/blockstates/oak_double_slab.json";
+
+#[test]
+fn blocks_that_1_13_put_together_are_converted_in_both_directions() {
+    let new_slab = variants(&[
+        ("type=bottom", "block/oak_slab"),
+        ("type=double", "block/oak_planks"),
+        ("type=top", "block/oak_slab_top"),
+    ]);
+    let models = [
+        "models/block/oak_slab",
+        "models/block/oak_slab_top",
+        "models/block/oak_planks",
+    ]
+    .map(|name| format!("assets/minecraft/{name}.json"));
+    let mut new_game = vec![(SLAB, new_slab.clone())];
+    new_game.extend(models.iter().map(|path| (path.as_str(), b"{}".to_vec())));
+
+    // The pack only has one of the two files, and the game knows the rest.
+    let files = [
+        mcmeta(3),
+        (
+            SLAB,
+            variants(&[("half=bottom", "my_slab"), ("half=top", "upper_slab_oak")]),
+        ),
+        ("assets/minecraft/models/block/my_slab.json", b"{}".to_vec()),
+    ];
+    let mut new = Converted::new(&files, &new_game, 4);
+    let slab = new.json(SLAB);
+    assert_eq!(slab["variants"]["type=bottom"]["model"], "block/my_slab");
+    assert_eq!(slab["variants"]["type=top"]["model"], "block/oak_slab_top");
+    assert_eq!(slab["variants"]["type=double"]["model"], "block/oak_planks");
+    assert_eq!(new.port.report().notes, []);
+
+    let old_game = [
+        (
+            SLAB,
+            variants(&[
+                ("half=bottom", "half_slab_oak"),
+                ("half=top", "upper_slab_oak"),
+            ]),
+        ),
+        (DOUBLE_SLAB, variants(&[("normal", "oak_planks")])),
+        (models[2].as_str(), b"{}".to_vec()),
+        (
+            "assets/minecraft/models/block/half_slab_oak.json",
+            b"{}".to_vec(),
+        ),
+        (
+            "assets/minecraft/models/block/upper_slab_oak.json",
+            b"{}".to_vec(),
+        ),
+    ];
+    let files = [
+        mcmeta(4),
+        (
+            SLAB,
+            variants(&[
+                ("type=bottom", "block/oak_slab"),
+                ("type=double", "block/my_block"),
+                ("type=top", "block/oak_slab_top"),
+            ]),
+        ),
+        (
+            "assets/minecraft/models/block/my_block.json",
+            b"{}".to_vec(),
+        ),
+    ];
+    let mut old = Converted::new(&files, &old_game, 3);
+    let slab = old.json(SLAB);
+    assert_eq!(slab["variants"]["half=bottom"]["model"], "half_slab_oak");
+    assert_eq!(slab["variants"]["half=top"]["model"], "upper_slab_oak");
+    let double = old.json(DOUBLE_SLAB);
+    assert_eq!(double["variants"]["normal"]["model"], "my_block");
+    assert_eq!(old.port.report().notes, []);
+}
+
+#[test]
+fn blocks_that_only_share_a_name_are_told_apart() {
+    // Since 1.14, the slab with the name `stone_slab` is another one.
+    let path = "assets/minecraft/blockstates/stone_slab.json";
+    let smooth = "assets/minecraft/blockstates/smooth_stone_slab.json";
+    let model = |name: &str| format!("assets/minecraft/models/block/{name}.json");
+    let (plain, smooth_model, old_model) =
+        (model("rough"), model("smooth"), model("half_slab_stone"));
+    let game = [
+        (path, variants(&[("half=bottom", "half_slab_stone")])),
+        (old_model.as_str(), b"{}".to_vec()),
+    ];
+    let own = (path, variants(&[("type=bottom", "block/rough")]));
+    let other = (smooth, variants(&[("type=bottom", "block/smooth")]));
+    let models = [
+        (plain.as_str(), b"{}".to_vec()),
+        (smooth_model.as_str(), b"{}".to_vec()),
+    ];
+
+    let [rough, polished] = models;
+    let files = [mcmeta(15), own.clone(), other, rough.clone(), polished];
+    let mut both = Converted::new(&files, &game, 3);
+    let states = both.json(path);
+    assert_eq!(
+        states["variants"],
+        json!({"half=bottom": {"model": "smooth"}})
+    );
+
+    let one = Converted::new(&[mcmeta(15), own, rough], &game, 3);
+    assert!(!one.has(path));
+    assert_eq!(one.issues(path), [&Issue::Unused]);
+}
+
+#[test]
+fn block_files_without_any_known_state_are_not_lost() {
+    // This pack has the wrong format.
+    let states = variants(&[("type=bottom", "block/oak_slab")]);
+    let files = [mcmeta(3), (SLAB, states.clone())];
+    let game = [
+        (SLAB, states.clone()),
+        (
+            "assets/minecraft/models/block/oak_slab.json",
+            b"{}".to_vec(),
+        ),
+    ];
+    let mut new = Converted::new(&files, &game, 4);
+    assert_eq!(text(new.json(SLAB)), states);
+}
+
+#[test]
+fn walls_and_cauldrons_get_the_states_of_newer_versions() {
+    let wall = "assets/minecraft/blockstates/stone_wall.json";
+    let part = |value: &str| {
+        text(json!({"multipart": [
+            {"when": {"north": value}, "apply": {"model": "block/side"}},
+        ]}))
+    };
+    let cauldron = "assets/minecraft/blockstates/cauldron.json";
+    let water = "assets/minecraft/blockstates/water_cauldron.json";
+    let model = "assets/minecraft/models/block/side.json";
+    let mut new = Converted::new(
+        &[
+            mcmeta(5),
+            (wall, part("true")),
+            (
+                cauldron,
+                variants(&[("level=0", "block/side"), ("level=1", "block/mine")]),
+            ),
+            ("assets/minecraft/models/block/mine.json", b"{}".to_vec()),
+        ],
+        &[
+            (wall, part("low")),
+            (cauldron, variants(&[("", "block/side")])),
+            (
+                water,
+                variants(&[("level=1", "block/side"), ("level=2", "block/side")]),
+            ),
+            (model, b"{}".to_vec()),
+        ],
+        7,
+    );
+    let parts = &new.json(wall)["multipart"];
+    assert_eq!(parts[0]["when"], json!({"north": "low|tall"}));
+    let states = new.json(water);
+    assert_eq!(states["variants"]["level=1"]["model"], "block/mine");
+    assert_eq!(states["variants"]["level=2"]["model"], "block/side");
+    assert!(new.has(cauldron));
+    assert_eq!(new.port.report().notes, []);
+}
+
+/// An image in which each pixel is different.
+fn unique(width: u32, height: u32) -> RgbaImage {
+    RgbaImage::from_fn(width, height, |x, y| Rgba([x as u8, y as u8, 7, 255]))
+}
+
+#[test]
+fn beds_and_signs_are_taken_apart_and_put_together() {
+    let bed = unique(128, 128);
+    let new_textures = [
+        "block/red_bed_head_up",
+        "block/red_bed_foot_up",
+        "block/bed_down",
+        "block/oak_sign",
+    ];
+    let new_game = new_textures.map(|name| (name, plain(16, 16, 0)));
+    let files = [
+        mcmeta(75),
+        ("entity/bed/red", png(&bed)),
+        ("entity/signs/oak", png(&unique(64, 32))),
+    ];
+    let mut new = Converted::new(&files, &new_game, 88);
+    assert!(!new.has(&texture("entity/bed/red")));
+    // The pillow and the blanket start at 6, 6 in the smallest size.
+    let top = new.image("block/red_bed_head_up");
+    assert_eq!(top.dimensions(), (32, 32));
+    assert_eq!(top.get_pixel(0, 0), bed.get_pixel(12, 12));
+    assert_eq!(new.image("block/oak_sign").dimensions(), (32, 32));
+    assert_eq!(new.port.report().notes, []);
+
+    let files = [mcmeta(88), ("block/red_bed_head_up", png(&top))];
+    let old_game = [("entity/bed/red", png(&unique(64, 64)))];
+    let mut old = Converted::new(&files, &old_game, 75);
+    let bed = old.image("entity/bed/red");
+    assert_eq!(bed.dimensions(), (128, 128));
+    assert_eq!(bed.get_pixel(12, 12), top.get_pixel(0, 0));
+    // The pack has nothing for the rest, so that is still like in the game.
+    assert_eq!(bed.get_pixel(127, 127).0[..2], [63, 63]);
+    assert!(!old.has(&texture("block/red_bed_head_up")));
+}
+
+#[test]
+fn light_gray_beds_were_silver_once() {
+    let new = Converted::new(
+        &[mcmeta(3), ("entity/bed/silver", png(&unique(64, 64)))],
+        &[("block/light_gray_bed_head_up", plain(16, 16, 0))],
+        88,
+    );
+    assert!(new.has(&texture("block/light_gray_bed_head_up")));
+}
+
+#[test]
+fn chests_are_turned_only_if_the_version_changes() {
+    let old = unique(64, 64);
+    let game = [("entity/chest/normal", plain(64, 64, 0))];
+    let chest = |format| [mcmeta(format), ("entity/chest/normal", png(&old))];
+    let mut new = Converted::new(&chest(4), &game, 5);
+    let turned = new.image("entity/chest/normal");
+    // The top is where the bottom was, and upside down.
+    assert_eq!(turned.get_pixel(14, 0), old.get_pixel(28, 13));
+    assert_eq!(
+        new.port.report().converted,
+        [texture("entity/chest/normal")]
+    );
+    let mut same = Converted::new(&chest(5), &game, 15);
+    assert_eq!(same.image("entity/chest/normal"), old);
+
+    let files = [mcmeta(15), ("entity/chest/normal", png(&turned))];
+    let mut back = Converted::new(&files, &game, 4);
+    let back = back.image("entity/chest/normal");
+    assert_eq!(back.get_pixel(28, 13), old.get_pixel(28, 13));
+    assert_eq!(back.get_pixel(20, 40), old.get_pixel(20, 40));
+}
+
+#[test]
+fn textures_that_got_larger_keep_their_contents() {
+    let old = unique(64, 32);
+    let cow = "entity/cow/red_mooshroom";
+    let game = [(cow, plain(64, 64, 0))];
+    let mut new = Converted::new(&[mcmeta(46), (cow, png(&old))], &game, 55);
+    let image = new.image(cow);
+    assert_eq!(image.dimensions(), (64, 64));
+    assert_eq!(image.get_pixel(63, 31), old.get_pixel(63, 31));
+    // The mouth is a part of its own now.
+    assert_eq!(image.get_pixel(2, 34), old.get_pixel(7, 11));
+    assert_eq!(new.port.report().notes, []);
+
+    // Some packs are ahead of their format.
+    let large = unique(64, 64);
+    let mut done = Converted::new(&[mcmeta(46), (cow, png(&large))], &game, 55);
+    assert_eq!(done.image(cow), large);
+    assert_eq!(done.port.report().notes, []);
+}
+
+#[test]
+fn banner_patterns_become_transparent() {
+    let cloth = Rgba([200, 210, 220, 255]);
+    let pattern = "entity/banner/circle";
+    let mask = RgbaImage::from_fn(64, 64, |x, y| match (x, y) {
+        (0..=20, _) => Rgba([255; 4]),
+        (_, 0..=40) => Rgba([0, 0, 0, 255]),
+        _ => Rgba([0; 4]),
+    });
+    let game = [
+        ("entity/banner/banner_base", plain(64, 64, 0)),
+        (pattern, plain(64, 64, 0)),
+    ];
+    let files = [
+        mcmeta(4),
+        (
+            "entity/banner_base",
+            png(&RgbaImage::from_pixel(64, 64, cloth)),
+        ),
+        (pattern, png(&mask)),
+    ];
+    let mut new = Converted::new(&files, &game, 75);
+    let image = new.image(pattern);
+    assert_eq!(*image.get_pixel(5, 5), cloth);
+    assert_eq!(image.get_pixel(30, 5).0[3], 0);
+
+    let game = [(pattern, png(&mask))];
+    let mut old = Converted::new(&[mcmeta(75), (pattern, png(&image))], &game, 4);
+    assert_eq!(old.image(pattern), mask);
+}
+
+#[test]
+fn creative_tabs_become_narrower() {
+    let name = "gui/container/creative_inventory/tabs";
+    let tabs = |width: u32, count: u32| {
+        RgbaImage::from_fn(256, 256, |x, y| {
+            match (x % width, y < 128 && x < width * count) {
+                (_, false) => Rgba([0; 4]),
+                (0, _) => Rgba([255; 4]),
+                (column, _) if column == width - 1 => Rgba([0, 0, 0, 255]),
+                _ => Rgba([100, 100, 100, 255]),
+            }
+        })
+    };
+    let (wide, narrow) = (tabs(28, 6), tabs(26, 7));
+    let game = [(name, plain(256, 256, 0))];
+    let mut new = Converted::new(&[mcmeta(9), (name, png(&wide))], &game, 12);
+    assert_eq!(new.image(name), narrow);
+    let mut old = Converted::new(&[mcmeta(12), (name, png(&narrow))], &game, 9);
+    assert_eq!(old.image(name), wide);
+}
+
+#[test]
+fn the_overlay_for_the_version_becomes_part_of_the_pack() {
+    let metadata = text(json!({
+        "pack": {"description": "Test", "pack_format": 15, "supported_formats": [15, 34]},
+        "overlays": {"entries": [
+            {"formats": [18, 22], "directory": "older"},
+            {"formats": {"min_inclusive": 32, "max_inclusive": 34}, "directory": "newer"},
+        ]},
+    }));
+    let overlaid = |folder: &str| format!("{folder}/{}", texture("block/stone"));
+    let files = [
+        ("pack.mcmeta", metadata),
+        ("block/stone", plain(16, 16, 1)),
+        (&*overlaid("older"), plain(16, 16, 2)),
+        (&*overlaid("newer"), plain(16, 16, 3)),
+    ];
+    let game = [("block/stone", plain(16, 16, 0))];
+    for (format, shade) in [(15, 1), (22, 2), (34, 3), (75, 3)] {
+        let mut new = Converted::new(&files, &game, format);
+        let image = new.image("block/stone");
+        assert_eq!(image.get_pixel(0, 0).0[0], shade, "{format}");
+        assert_eq!(new.json("pack.mcmeta").get("overlays"), None);
+        assert!(new.port.entries().all(|path| !path.contains("newer")));
+    }
 }
 
 #[test]

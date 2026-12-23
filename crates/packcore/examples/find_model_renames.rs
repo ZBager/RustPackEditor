@@ -67,6 +67,18 @@ const DECIDED: &[(&str, &str)] = &[
         "models/block/damaged_anvil",
     ),
     ("models/block/birch_bark", "models/block/birch_wood"),
+    (
+        "models/block/cauldron_level1",
+        "models/block/water_cauldron_level1",
+    ),
+    (
+        "models/block/cauldron_level2",
+        "models/block/water_cauldron_level2",
+    ),
+    (
+        "models/block/cauldron_level3",
+        "models/block/water_cauldron_full",
+    ),
     ("models/block/dark_oak_bark", "models/block/dark_oak_wood"),
     ("models/block/grass_normal", "models/block/grass_block"),
     ("models/block/half_slab_oak", "models/block/oak_slab"),
@@ -74,6 +86,12 @@ const DECIDED: &[(&str, &str)] = &[
     ("models/block/oak_bark", "models/block/oak_wood"),
     ("models/block/slime", "models/block/slime_block"),
     ("models/block/spruce_bark", "models/block/spruce_wood"),
+    // Another slab got the old names.
+    ("models/block/stone_slab", "models/block/smooth_stone_slab"),
+    (
+        "models/block/stone_slab_top",
+        "models/block/smooth_stone_slab_top",
+    ),
     ("models/block/upper_slab_oak", "models/block/oak_slab_top"),
     ("models/item/anvil_intact", "models/item/anvil"),
     (
@@ -168,7 +186,7 @@ fn main() {
         let mut renames: BTreeMap<String, String> = DECIDED
             .iter()
             .filter(|(from, to)| {
-                gone.iter().any(|name| *name == from) && added.iter().any(|name| *name == to)
+                old.files.contains_key(*from) && added.iter().any(|name| *name == to)
             })
             .map(|(from, to)| ((*from).to_owned(), (*to).to_owned()))
             .collect();

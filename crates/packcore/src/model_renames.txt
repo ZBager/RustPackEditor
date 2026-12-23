@@ -11,6 +11,9 @@ models/block/bee_nest models/block/bee_nest_empty
 models/block/beehive models/block/beehive_empty
 models/block/birch_door_bottom models/block/birch_door_bottom_left
 models/block/birch_door_top models/block/birch_door_top_left
+models/block/cauldron_level1 models/block/water_cauldron_level1
+models/block/cauldron_level2 models/block/water_cauldron_level2
+models/block/cauldron_level3 models/block/water_cauldron_full
 models/block/creaking_heart_active models/block/creaking_heart_awake
 models/block/creaking_heart_active_horizontal models/block/creaking_heart_awake_horizontal
 models/block/crimson_door_bottom models/block/crimson_door_bottom_left
@@ -286,7 +289,7 @@ old:models/block/half_slab_quartz models/block/quartz_slab
 old:models/block/half_slab_red_sandstone models/block/red_sandstone_slab
 old:models/block/half_slab_sandstone models/block/sandstone_slab
 old:models/block/half_slab_spruce models/block/spruce_slab
-old:models/block/half_slab_stone models/block/stone_slab
+old:models/block/half_slab_stone models/block/stone_slab models/block/smooth_stone_slab
 old:models/block/half_slab_stone_brick models/block/stone_brick_slab
 old:models/block/hardened_clay models/block/terracotta
 old:models/block/hardened_clay_black models/block/black_terracotta
@@ -487,7 +490,7 @@ old:models/block/upper_slab_quartz models/block/quartz_slab_top
 old:models/block/upper_slab_red_sandstone models/block/red_sandstone_slab_top
 old:models/block/upper_slab_sandstone models/block/sandstone_slab_top
 old:models/block/upper_slab_spruce models/block/spruce_slab_top
-old:models/block/upper_slab_stone models/block/stone_slab_top
+old:models/block/upper_slab_stone models/block/stone_slab_top models/block/smooth_stone_slab_top
 old:models/block/upper_slab_stone_brick models/block/stone_brick_slab_top
 old:models/block/wall_gate_closed models/block/template_fence_gate_wall
 old:models/block/wall_gate_open models/block/template_fence_gate_wall_open

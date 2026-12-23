@@ -187,6 +187,12 @@ fn show_report(ui: &mut Ui, report: &Report) {
             "images",
         ),
         (
+            report.converted.len(),
+            "converted to another layout",
+            "texture",
+            "textures",
+        ),
+        (
             report.adapted.len(),
             "adapted, such as models",
             "other file",

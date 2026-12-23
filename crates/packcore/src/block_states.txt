@@ -1,0 +1,133 @@
+# Blocks whose states were split into several files, or moved into one. Each line has the first
+# resource format of the change, the new blockstate file with a state, and what that was before.
+# "|" separates a name from what the block was called later. "{}" stands for each of the words in
+# the braces before it, and "*" for the same value on both sides. The last word, if there is one,
+# tells how much further the model is turned.
+
+# 1.13 made one block out of a slab and a double slab ...
+4 {acacia,birch,dark_oak,jungle,oak,spruce}_slab type=bottom = {}_slab half=bottom
+4 {acacia,birch,dark_oak,jungle,oak,spruce}_slab type=top = {}_slab half=top
+4 {acacia,birch,dark_oak,jungle,oak,spruce}_slab type=double = {}_double_slab normal
+4 {brick,cobblestone,nether_brick,quartz,red_sandstone,sandstone,stone_brick}_slab type=bottom = {}_slab half=bottom
+4 {brick,cobblestone,nether_brick,quartz,red_sandstone,sandstone,stone_brick}_slab type=top = {}_slab half=top
+4 {brick,cobblestone,nether_brick,quartz,red_sandstone,sandstone,stone_brick}_slab type=double = {}_double_slab normal
+4 smooth_{quartz,red_sandstone,sandstone} normal = {}_double_slab all
+4 stone_slab|smooth_stone_slab type=bottom = stone_slab half=bottom
+4 stone_slab|smooth_stone_slab type=top = stone_slab half=top
+4 stone_slab|smooth_stone_slab type=double = stone_double_slab normal
+4 smooth_stone normal = stone_double_slab all
+4 petrified_oak_slab type=bottom = wood_old_slab half=bottom
+4 petrified_oak_slab type=top = wood_old_slab half=top
+4 petrified_oak_slab type=double = wood_old_double_slab normal
+4 purpur_slab type=bottom = purpur_slab half=bottom,variant=default
+4 purpur_slab type=top = purpur_slab half=top,variant=default
+4 purpur_slab type=double = purpur_double_slab variant=default
+
+# ... and of blocks that were on and off,
+4 furnace facing=*,lit=false = furnace facing=*
+4 furnace facing=*,lit=true = lit_furnace facing=*
+4 redstone_lamp lit=false = redstone_lamp normal
+4 redstone_lamp lit=true = lit_redstone_lamp normal
+4 redstone_ore lit=false = redstone_ore normal
+4 redstone_ore lit=true = lit_redstone_ore normal
+4 redstone_ore normal = redstone_ore normal
+4 daylight_detector inverted=false = daylight_detector power=*
+4 daylight_detector inverted=true = daylight_detector_inverted power=*
+4 comparator facing=*,mode=*,powered=* = unpowered_comparator facing=*,mode=*,powered=*
+4 comparator facing=*,mode=*,powered=* = powered_comparator facing=*,mode=*,powered=*
+4 repeater delay=*,facing=*,locked=*,powered=false = unpowered_repeater delay=*,facing=*,locked=*
+4 repeater delay=*,facing=*,locked=*,powered=true = powered_repeater delay=*,facing=*,locked=*
+
+# but took torches on the ground and at walls apart,
+4 torch normal = torch facing=up
+4 wall_torch facing=* = torch facing=*
+4 redstone_torch lit=true = redstone_torch facing=up
+4 redstone_torch lit=false = unlit_redstone_torch facing=up
+4 redstone_wall_torch facing=*,lit=true = redstone_torch facing=*
+4 redstone_wall_torch facing=*,lit=false = unlit_redstone_torch facing=*
+
+# and other blocks with something different in each state.
+4 {acacia,birch,dark_oak,jungle,oak,spruce}_wood axis=y = {}_log axis=none
+4 {acacia,birch,dark_oak,jungle,oak,spruce}_wood axis=x = {}_log axis=none x=90,y=90
+4 {acacia,birch,dark_oak,jungle,oak,spruce}_wood axis=z = {}_log axis=none x=90
+4 {acacia,birch,dark_oak,jungle,oak,spruce}_log axis=* = {}_log axis=*
+4 anvil facing=* = anvil damage=0,facing=*
+4 chipped_anvil facing=* = anvil damage=1,facing=*
+4 damaged_anvil facing=* = anvil damage=2,facing=*
+4 sponge normal = sponge wet=false
+4 wet_sponge normal = sponge wet=true
+4 {melon,pumpkin}_stem age=* = {}_stem age=*,facing=up
+4 attached_{melon,pumpkin}_stem facing=* = {}_stem facing=*
+4 flower_pot normal = flower_pot contents=empty
+4 potted_{acacia_sapling,allium,birch_sapling,blue_orchid,cactus,dandelion,dark_oak_sapling,dead_bush,fern,jungle_sapling,oak_sapling,orange_tulip,oxeye_daisy,pink_tulip,red_tulip,spruce_sapling,white_tulip} normal = flower_pot contents={}
+4 potted_azure_bluet normal = flower_pot contents=houstonia
+4 potted_brown_mushroom normal = flower_pot contents=mushroom_brown
+4 potted_poppy normal = flower_pot contents=rose
+4 potted_red_mushroom normal = flower_pot contents=mushroom_red
+4 item_frame map=false = item_frame normal
+4 item_frame map=true = item_frame map
+
+# Buttons on the floor and the ceiling had no direction, and levers only two.
+4 stone_button face=wall,facing=*,powered=* = stone_button facing=*,powered=*
+4 stone_button face=floor,facing=north,powered=* = stone_button facing=up,powered=*
+4 stone_button face=floor,facing=east,powered=* = stone_button facing=up,powered=* y=90
+4 stone_button face=floor,facing=south,powered=* = stone_button facing=up,powered=* y=180
+4 stone_button face=floor,facing=west,powered=* = stone_button facing=up,powered=* y=270
+4 stone_button face=ceiling,facing=south,powered=* = stone_button facing=down,powered=*
+4 stone_button face=ceiling,facing=west,powered=* = stone_button facing=down,powered=* y=90
+4 stone_button face=ceiling,facing=north,powered=* = stone_button facing=down,powered=* y=180
+4 stone_button face=ceiling,facing=east,powered=* = stone_button facing=down,powered=* y=270
+4 oak_button face=wall,facing=*,powered=* = wooden_button facing=*,powered=*
+4 oak_button face=floor,facing=north,powered=* = wooden_button facing=up,powered=*
+4 oak_button face=floor,facing=east,powered=* = wooden_button facing=up,powered=* y=90
+4 oak_button face=floor,facing=south,powered=* = wooden_button facing=up,powered=* y=180
+4 oak_button face=floor,facing=west,powered=* = wooden_button facing=up,powered=* y=270
+4 oak_button face=ceiling,facing=south,powered=* = wooden_button facing=down,powered=*
+4 oak_button face=ceiling,facing=west,powered=* = wooden_button facing=down,powered=* y=90
+4 oak_button face=ceiling,facing=north,powered=* = wooden_button facing=down,powered=* y=180
+4 oak_button face=ceiling,facing=east,powered=* = wooden_button facing=down,powered=* y=270
+4 lever face=wall,facing=*,powered=* = lever facing=*,powered=*
+4 lever face=floor,facing=north,powered=* = lever facing=up_z,powered=*
+4 lever face=floor,facing=south,powered=* = lever facing=up_z,powered=* y=180
+4 lever face=floor,facing=west,powered=* = lever facing=up_x,powered=*
+4 lever face=floor,facing=east,powered=* = lever facing=up_x,powered=* y=180
+4 lever face=ceiling,facing=north,powered=* = lever facing=down_z,powered=*
+4 lever face=ceiling,facing=south,powered=* = lever facing=down_z,powered=* y=180
+4 lever face=ceiling,facing=west,powered=* = lever facing=down_x,powered=*
+4 lever face=ceiling,facing=east,powered=* = lever facing=down_x,powered=* y=180
+
+# Mushroom blocks had a name for each useful combination of sides with a cap. The last lines are
+# for the other combinations.
+4 {brown,red}_mushroom_block down=true,east=true,north=true,south=true,up=true,west=true = {}_mushroom_block variant=all_outside
+4 {brown,red}_mushroom_block down=false,east=false,north=false,south=false,up=false,west=false = {}_mushroom_block variant=all_inside
+4 {brown,red}_mushroom_block down=false,east=false,north=true,south=false,up=true,west=true = {}_mushroom_block variant=north_west
+4 {brown,red}_mushroom_block down=false,east=false,north=true,south=false,up=true,west=false = {}_mushroom_block variant=north
+4 {brown,red}_mushroom_block down=false,east=true,north=true,south=false,up=true,west=false = {}_mushroom_block variant=north_east
+4 {brown,red}_mushroom_block down=false,east=false,north=false,south=false,up=true,west=true = {}_mushroom_block variant=west
+4 {brown,red}_mushroom_block down=false,east=false,north=false,south=false,up=true,west=false = {}_mushroom_block variant=center
+4 {brown,red}_mushroom_block down=false,east=true,north=false,south=false,up=true,west=false = {}_mushroom_block variant=east
+4 {brown,red}_mushroom_block down=false,east=false,north=false,south=true,up=true,west=true = {}_mushroom_block variant=south_west
+4 {brown,red}_mushroom_block down=false,east=false,north=false,south=true,up=true,west=false = {}_mushroom_block variant=south
+4 {brown,red}_mushroom_block down=false,east=true,north=false,south=true,up=true,west=false = {}_mushroom_block variant=south_east
+4 mushroom_stem down=false,east=true,north=true,south=true,up=false,west=true = {brown,red}_mushroom_block variant=stem
+4 mushroom_stem down=true,east=true,north=true,south=true,up=true,west=true = {brown,red}_mushroom_block variant=all_stem
+4 {brown,red}_mushroom_block normal = {}_mushroom_block variant=all_outside
+4 mushroom_stem normal = brown_mushroom_block variant=all_stem
+
+# 1.17 made separate blocks out of cauldrons with something in them.
+7 cauldron normal = cauldron level=0
+7 water_cauldron level=* = cauldron level=*
+
+# The state of creaking hearts was renamed twice while they were new.
+46 creaking_heart active=true,axis=* = creaking_heart axis=*,creaking=active
+46 creaking_heart active=true,axis=* = creaking_heart axis=*,creaking=dormant
+46 creaking_heart active=false,axis=* = creaking_heart axis=*,creaking=disabled
+55 creaking_heart axis=*,creaking_heart_state=awake = creaking_heart active=true,axis=*
+55 creaking_heart axis=*,creaking_heart_state=uprooted = creaking_heart active=false,axis=*
+55 creaking_heart axis=*,creaking_heart_state=dormant = creaking_heart active=false,axis=*
+55 creaking_heart axis=*,creaking_heart_state=awake = creaking_heart axis=*,creaking=active
+55 creaking_heart axis=*,creaking_heart_state=dormant = creaking_heart axis=*,creaking=dormant
+55 creaking_heart axis=*,creaking_heart_state=uprooted = creaking_heart axis=*,creaking=disabled
+
+# Between 1.12 and 26.2, beds had no models that could be changed. The older ones were all red.
+88 red_bed facing=*,part=* = bed facing=*,part=* y=180

@@ -1,0 +1,147 @@
+# Textures that the game took apart and put together in another way. The first line of each has
+# the first resource format of the change, the old texture with its width and height, and the new
+# one. "{}" stands for each of the words in the braces before it, and an asterisk for the same
+# text in both. The indented lines have the pieces: x, y, width and height in the old texture, how
+# the piece is turned (clockwise, or flip for upside down), and x and y in the new texture. If
+# there are several first lines, the pieces are the same for all of them.
+#
+# The pieces are the same in all colors of beds and all kinds of wood. The end of the bed at the
+# head was drawn again, so the piece for that is the one that was in the same place.
+
+# Beds and signs are normal blocks since 26.2.
+88 entity/bed/* 64 64 block/*_bed_head_up 16 16
+  6 6 16 16 0 0 0
+88 entity/bed/* 64 64 block/*_bed_head_east 16 16
+  22 6 6 16 90 0 7
+  56 6 3 3 180 7 13
+  59 9 3 3 0 10 13
+  50 9 3 3 0 13 13
+88 entity/bed/* 64 64 block/*_bed_head_west 16 16
+  0 6 6 16 270 0 7
+  53 21 3 3 0 0 13
+  56 21 3 3 0 3 13
+  56 18 3 3 270 6 13
+88 entity/bed/* 64 64 block/bed_head_north 16 16
+  6 0 16 6 180 0 7
+  53 9 3 3 0 0 13
+  56 9 3 3 0 3 13
+  59 21 3 3 0 10 13
+  50 21 3 3 0 13 13
+88 entity/bed/* 64 64 block/*_bed_foot_up 16 16
+  6 28 16 16 0 0 0
+88 entity/bed/* 64 64 block/*_bed_foot_east 16 16
+  22 28 6 16 90 0 7
+  53 3 3 3 0 0 13
+  56 3 3 3 0 3 13
+  56 0 3 3 90 6 13
+88 entity/bed/* 64 64 block/*_bed_foot_west 16 16
+  0 28 6 16 270 0 7
+  56 12 3 3 0 7 13
+  59 15 3 3 0 10 13
+  50 15 3 3 0 13 13
+88 entity/bed/* 64 64 block/*_bed_foot_south 16 16
+  22 22 16 6 flip 0 7
+  53 15 3 3 0 0 13
+  56 15 3 3 0 3 13
+  59 3 3 3 0 10 13
+  50 3 3 3 0 13 13
+88 entity/bed/* 64 64 block/bed_down 16 16
+  28 6 16 16 180 0 0
+88 entity/signs/* 64 32 block/*_sign 32 32
+  2 0 24 14 0 0 0
+  28 2 24 12 0 0 16
+  26 0 24 2 flip 0 28
+  26 2 2 12 0 24 2
+  0 2 2 12 0 24 16
+  2 16 4 14 0 28 0
+  6 16 2 14 0 28 16
+  0 16 2 14 0 30 16
+  4 14 2 2 flip 28 30
+88 entity/signs/hanging/* 64 32 block/*_hanging_sign 32 32
+  4 0 16 6 0 0 0
+  24 4 16 2 0 0 7
+  20 0 16 4 180 0 9
+  20 4 4 2 0 16 4
+  0 4 4 2 0 16 7
+  14 6 12 6 0 20 0
+  0 6 3 6 0 22 7
+  6 6 3 6 0 28 7
+  2 12 14 2 0 2 14
+  0 14 32 10 0 0 16
+  16 12 14 2 flip 2 26
+
+# Since 1.21.5, the textures of cows and pigs have room for more. That of cows was used for a
+# mouth that stands out, and gets what was painted on the face before.
+55 entity/pig/pig 64 32 entity/pig/temperate_pig 64 64
+55 entity/pig/pig_saddle 64 32 entity/equipment/pig_saddle/saddle 64 64
+  0 0 64 32 0 0 0
+55 entity/cow/cow 64 32 entity/cow/temperate_cow 64 64
+55 entity/cow/{red,brown}_mooshroom 64 32 entity/cow/{}_mooshroom 64 64
+  0 0 64 32 0 0 0
+  7 11 6 1 0 2 33
+  7 13 6 1 0 8 33
+  7 11 1 3 0 1 34
+  12 11 1 3 0 8 34
+  7 11 6 3 0 2 34
+
+# The layers of magma cubes overlapped until 1.21.4.
+46 entity/slime/magmacube 64 32 entity/slime/magmacube 64 64
+  8 0 16 8 0 8 0
+  0 8 32 1 0 0 8
+  8 1 16 8 0 8 9
+  0 9 32 1 0 0 17
+  32 10 16 8 0 8 18
+  24 18 32 1 0 0 26
+  32 19 16 8 0 8 27
+  24 27 32 1 0 0 35
+  8 4 16 8 0 40 0
+  0 12 32 1 0 32 8
+  8 5 16 8 0 40 9
+  0 13 32 1 0 32 17
+  8 6 16 8 0 40 18
+  0 14 32 1 0 32 26
+  8 7 16 8 0 40 27
+  0 15 32 1 0 32 35
+  4 16 8 4 0 28 40
+  0 20 16 4 0 24 44
+
+# 1.15 turned chests upside down, and made two textures for the halves of large ones.
+5 entity/chest/{normal,trapped,christmas,ender} 64 64 entity/chest/{} 64 64
+  28 0 14 14 flip 14 0
+  14 0 14 14 flip 28 0
+  0 14 14 5 180 0 14
+  14 14 42 5 180 14 14
+  28 19 14 14 flip 14 19
+  14 19 14 14 flip 28 19
+  0 33 14 10 180 0 33
+  14 33 42 10 180 14 33
+  3 0 2 1 0 1 0
+  1 0 2 1 0 3 0
+  0 1 1 4 180 0 1
+  1 1 5 4 180 1 1
+5 entity/chest/{normal,trapped,christmas}_double 128 64 entity/chest/{}_left 64 64
+  59 0 15 14 flip 14 0
+  29 0 15 14 flip 29 0
+  29 14 44 5 180 14 14
+  59 19 15 14 flip 14 19
+  29 19 15 14 flip 29 19
+  29 33 44 10 180 14 33
+  4 0 1 1 0 1 0
+  2 0 1 1 0 2 0
+  2 1 3 4 180 1 1
+5 entity/chest/{normal,trapped,christmas}_double 128 64 entity/chest/{}_right 64 64
+  44 0 15 14 flip 14 0
+  14 0 15 14 flip 29 0
+  0 14 14 5 180 0 14
+  73 14 15 5 180 14 14
+  14 14 15 5 180 43 14
+  44 19 15 14 flip 14 19
+  14 19 15 14 flip 29 19
+  0 33 14 10 180 0 33
+  73 33 15 10 180 14 33
+  14 33 15 10 180 43 33
+  3 0 1 1 0 1 0
+  1 0 1 1 0 2 0
+  0 1 1 4 180 0 1
+  5 1 1 4 180 1 1
+  1 1 1 4 180 3 1

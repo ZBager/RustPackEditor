@@ -29,6 +29,7 @@ fn main() -> packcore::Result<()> {
     println!("{} cut out of sheets", report.cut.len());
     println!("{} old sheets used again", report.revived.len());
     println!("{} sheets assembled", report.assembled.len());
+    println!("{} converted", report.converted.len());
     println!("{} JSON files adapted", report.adapted.len());
     let mut notes: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for note in &report.notes {
